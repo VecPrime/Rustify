@@ -51,6 +51,40 @@ impl Filter {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Sort {
+    #[default]
+    Listed,
+    Title,
+    Artist,
+    Album,
+    Length,
+}
+
+pub const SORTS: [(Sort, &str); 5] = [
+    (Sort::Listed, "As listed"),
+    (Sort::Title, "Title"),
+    (Sort::Artist, "Artist"),
+    (Sort::Album, "Album"),
+    (Sort::Length, "Length"),
+];
+
+/// Reorders row positions; equal keys keep their listed order.
+pub fn sort(rows: &mut [usize], tracks: &[Track], by: Sort) {
+    match by {
+        Sort::Listed => {}
+        Sort::Title => rows.sort_by_cached_key(|&i| tracks[i].name.to_lowercase()),
+        Sort::Artist => rows.sort_by_cached_key(|&i| tracks[i].artist_line().to_lowercase()),
+        Sort::Album => rows.sort_by_cached_key(|&i| {
+            tracks[i]
+                .album
+                .as_ref()
+                .map_or(String::new(), |a| a.name.to_lowercase())
+        }),
+        Sort::Length => rows.sort_by_key(|&i| tracks[i].duration_ms),
+    }
+}
+
 /// The artists that appear most in a list.
 pub fn top_artists(tracks: &[Track], limit: usize) -> Vec<String> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
@@ -165,6 +199,21 @@ mod tests {
         assert_eq!(names, ["Night", "Dawn - Remastered"]);
         assert_eq!(shelf(&album("x", "single", 5)), 1);
         assert_eq!(shelf(&album("x", "single", 1)), 2);
+    }
+
+    #[test]
+    fn sorts_rows_by_length_and_title() {
+        let track = |name: &str, ms: u32| Track {
+            name: name.into(),
+            duration_ms: ms,
+            ..Default::default()
+        };
+        let tracks = [track("b", 3), track("C", 1), track("a", 2)];
+        let mut rows = vec![0, 1, 2];
+        sort(&mut rows, &tracks, Sort::Title);
+        assert_eq!(rows, [2, 0, 1]);
+        sort(&mut rows, &tracks, Sort::Length);
+        assert_eq!(rows, [1, 2, 0]);
     }
 
     #[test]

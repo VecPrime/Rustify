@@ -192,7 +192,14 @@ impl App {
                             .inner_margin(12)
                             .show(ui, |ui| {
                                 ui.set_max_width(460.0);
-                                ui.label(text);
+                                ui.horizontal(|ui| {
+                                    ui.label(text);
+                                    if let Some(undo) = self.undo.clone() {
+                                        if ui.button("Undo").clicked() {
+                                            self.take_back(undo);
+                                        }
+                                    }
+                                });
                             });
                     });
                 let still = age > 0.45 && age < 4.4;

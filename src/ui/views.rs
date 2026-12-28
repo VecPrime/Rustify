@@ -50,7 +50,25 @@ impl App {
             }
             ui.label(RichText::new(crate::config::APP_NAME).size(20.0).strong());
         });
-        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let ctx = ui.ctx().clone();
+            let faded = |on: bool| if on { None } else { Some(theme::dim().gamma_multiply(0.4)) };
+            let back = faded(!self.history.is_empty());
+            if theme::icon_button(ui, Icon::Back, 26.0, back, "Back (Alt + Left)").clicked() {
+                self.go_back(&ctx);
+            }
+            let forward = faded(!self.forward.is_empty());
+            if theme::icon_button(ui, Icon::Forward, 26.0, forward, "Forward (Alt + Right)")
+                .clicked()
+            {
+                self.go_forward(&ctx);
+            }
+            if theme::icon_button(ui, Icon::Mini, 26.0, None, "Mini player (Ctrl + M)").clicked() {
+                self.toggle_mini(&ctx);
+            }
+        });
+        ui.add_space(4.0);
         // reserved first so the sliding highlight sits behind the labels
         let pill = ui.painter().add(egui::Shape::Noop);
         let mut at = None;
@@ -348,6 +366,30 @@ impl App {
             if ui.button("Save to Liked Songs").clicked() {
                 self.backend.set_saved(t.uri.clone(), true);
                 ui.close();
+            }
+            ui.menu_button("Add to playlist", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for p in &self.sidebar {
+                            if ui.button(&p.name).clicked() {
+                                self.backend.add_to_playlist(
+                                    p.id.clone(),
+                                    p.name.clone(),
+                                    t.uri.clone(),
+                                );
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+            if let Some(id) = t.uri.strip_prefix("spotify:track:") {
+                if ui.button("Copy song link").clicked() {
+                    ui.ctx()
+                        .copy_text(format!("https://open.spotify.com/track/{id}"));
+                    self.say("Link copied");
+                    ui.close();
+                }
             }
             if ui.button("Trim intro or outro…").clicked() {
                 self.start_trim(&t.uri, &t.name);
@@ -796,14 +838,15 @@ impl App {
             empty(ui, Icon::Playlist, "No tracks to show.");
         }
         let hide_extras = self.settings.originals_only && matches!(page, Page::Album(_));
-        let filtering = self.filter.active();
-        let rows: Vec<usize> = if filtering {
+        let filtering = self.filter.active() || self.sort != Default::default();
+        let mut rows: Vec<usize> = if self.filter.active() {
             self.filter.apply(&c.tracks, &self.lyric_index)
         } else {
             (0..c.tracks.len())
                 .filter(|i| !hide_extras || !super::library::is_extra_track(&c.tracks[*i].name))
                 .collect()
         };
+        super::library::sort(&mut rows, &c.tracks, self.sort);
         // a filter has to see the whole list, not just what's been scrolled to
         if filtering {
             if let (Some(url), false) = (&c.next, self.loading_more) {
@@ -886,6 +929,17 @@ impl App {
                         }
                     });
             });
+            let current = super::library::SORTS
+                .iter()
+                .find(|(s, _)| *s == self.sort)
+                .map_or("", |(_, name)| *name);
+            egui::ComboBox::from_id_salt("sort")
+                .selected_text(format!("Sort: {current}"))
+                .show_ui(ui, |ui| {
+                    for (by, name) in super::library::SORTS {
+                        ui.selectable_value(&mut self.sort, by, name);
+                    }
+                });
             if self.filter.active() && ui.button("Clear").clicked() {
                 self.filter.clear();
             }

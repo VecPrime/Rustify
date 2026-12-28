@@ -70,6 +70,10 @@ pub struct Settings {
     pub originals_only: bool,
     /// Keep songs by the same artist apart when shuffling.
     pub spread_artists: bool,
+    /// Open on the same page and song as last time.
+    pub resume: bool,
+    /// Shortcuts that work while another program is in front.
+    pub hotkeys: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -189,6 +193,8 @@ impl Default for Settings {
             home_artists_first: false,
             originals_only: false,
             spread_artists: false,
+            resume: true,
+            hotkeys: false,
         }
     }
 }

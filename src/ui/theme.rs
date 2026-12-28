@@ -263,6 +263,10 @@ pub enum Icon {
     Close,
     Plus,
     Moon,
+    Back,
+    Forward,
+    Mini,
+    Expand,
 }
 
 pub fn paint_icon(painter: &egui::Painter, c: Pos2, s: f32, icon: Icon, color: Color32) {
@@ -432,6 +436,18 @@ pub fn paint_icon(painter: &egui::Painter, c: Pos2, s: f32, icon: Icon, color: C
             let (first, last) = (pts[0], pts[20]);
             line(&pts);
             line(&[last, (-0.02, -0.08), (0.06, 0.18), first]);
+        }
+        Icon::Back => line(&[(0.18, -0.42), (-0.24, 0.0), (0.18, 0.42)]),
+        Icon::Forward => line(&[(-0.18, -0.42), (0.24, 0.0), (-0.18, 0.42)]),
+        Icon::Mini => {
+            line(&[(-0.5, -0.38), (0.5, -0.38), (0.5, 0.38), (-0.5, 0.38), (-0.5, -0.38)]);
+            line(&[(0.02, 0.02), (0.34, 0.02), (0.34, 0.22), (0.02, 0.22), (0.02, 0.02)]);
+        }
+        Icon::Expand => {
+            line(&[(0.05, -0.42), (0.42, -0.42), (0.42, -0.05)]);
+            line(&[(0.42, -0.42), (0.04, -0.04)]);
+            line(&[(-0.05, 0.42), (-0.42, 0.42), (-0.42, 0.05)]);
+            line(&[(-0.42, 0.42), (-0.04, 0.04)]);
         }
         Icon::Plus => {
             line(&[(-0.45, 0.0), (0.45, 0.0)]);

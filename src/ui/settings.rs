@@ -528,13 +528,57 @@ impl App {
                 &mut self.settings.notifications,
                 accent,
             );
+            fx.save |= widgets::switch_row(
+                ui,
+                "Reopen where you left off",
+                "Same page, with your last song ready to play",
+                &mut self.settings.resume,
+                accent,
+            );
             widgets::row(ui, "Windows notification settings", "", |ui| {
                 if ui.button("Open").clicked() {
                     crate::platform::system::open_notification_settings();
                 }
             });
         });
-        widgets::card(ui, 1, "Home and library", |ui| {
+        widgets::card(ui, 1, "Keyboard shortcuts", |ui| {
+            if widgets::switch_row(
+                ui,
+                "Global shortcuts",
+                "Work while a game or another program is in front",
+                &mut self.settings.hotkeys,
+                accent,
+            ) {
+                fx.save = true;
+                self.apply_hotkeys();
+            }
+            let in_app = [
+                ("Space", "Play or pause"),
+                ("Left / Right", "Jump 5 seconds"),
+                ("Ctrl + Left / Right", "Previous or next song"),
+                ("Ctrl + Up / Down", "Volume"),
+                ("Ctrl + K", "Search"),
+                ("Ctrl + M", "Mini player"),
+                ("Alt + Left / Right", "Back or forward"),
+                ("B", "Blackout screen"),
+            ];
+            let global = if self.settings.hotkeys {
+                &platform::hotkeys::KEYS[..]
+            } else {
+                &[]
+            };
+            egui::Grid::new("keys")
+                .num_columns(2)
+                .spacing(vec2(24.0, 6.0))
+                .show(ui, |ui| {
+                    for (keys, what) in in_app.iter().chain(global) {
+                        ui.label(RichText::new(*keys).strong());
+                        ui.label(RichText::new(*what).color(theme::dim()));
+                        ui.end_row();
+                    }
+                });
+        });
+        widgets::card(ui, 2, "Home and library", |ui| {
             fx.save |= widgets::switch_row(
                 ui,
                 "Show recently played",
@@ -564,7 +608,7 @@ impl App {
                 accent,
             );
         });
-        widgets::card(ui, 2, "Connections", |ui| {
+        widgets::card(ui, 3, "Connections", |ui| {
             widgets::row(ui, "Proxy", "Applies after restarting the app", |ui| {
                 fx.save |= widgets::segmented(
                     ui,
@@ -609,7 +653,7 @@ impl App {
                 );
             }
         });
-        widgets::card(ui, 3, "Account and updates", |ui| {
+        widgets::card(ui, 4, "Account and updates", |ui| {
             ui.label(format!(
                 "Version {VERSION}. Updates are checked at start and every 4 hours."
             ));

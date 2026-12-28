@@ -230,6 +230,18 @@ impl App {
             "trim" => {
                 self.start_trim("spotify:track:demo0", "Paper Lanterns");
             }
+            "mini" => self.mini = Some(Default::default()),
+            "sorted" => {
+                self.page = Page::Liked;
+                self.sort = super::library::Sort::Title;
+                self.history.push((Page::Home, None));
+            }
+            "keys" => {
+                self.page = Page::Settings;
+                self.tab = super::settings::Tab::General;
+                self.settings.hotkeys = true;
+            }
+            "undo" => self.block_song("demo-nothing", "Paper Lanterns"),
             "nowplaying" => self.drawer = Some(Drawer::NowPlaying),
             "paused" => self.now.playing = false,
             "liked" => self.page = Page::Liked,

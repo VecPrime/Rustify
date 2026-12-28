@@ -219,6 +219,12 @@ impl Api {
         }
     }
 
+    pub async fn add_to_playlist(&self, id: &str, uri: &str) -> Result<()> {
+        self.send(Method::POST, &format!("/playlists/{id}/items"), &[("uris", uri)])
+            .await?;
+        Ok(())
+    }
+
     pub async fn search(&self, q: &str, types: &str) -> Result<SearchResults> {
         // New developer apps are capped at 10 results per type.
         self.get(

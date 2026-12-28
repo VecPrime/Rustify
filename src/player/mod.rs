@@ -28,6 +28,13 @@ pub enum Cmd {
         tracks: Vec<String>,
         start: Option<String>,
     },
+    /// Start a list part-way through a song.
+    Resume {
+        context: Option<String>,
+        tracks: Vec<String>,
+        start: String,
+        position_ms: u32,
+    },
     Toggle,
     Next,
     Prev,
@@ -336,7 +343,7 @@ async fn session(
                 None => break Ended::AppClosing,
                 Some(Cmd::Restart) => break Ended::Restart,
                 Some(cmd) => {
-                    if let Cmd::Load { context, tracks, .. } = &cmd {
+                    if let Cmd::Load { context, tracks, .. } | Cmd::Resume { context, tracks, .. } = &cmd {
                         memory.source = Some((context.clone(), tracks.clone()));
                         memory.resume = None;
                     }
@@ -472,6 +479,12 @@ fn apply(
             tracks,
             start,
         } => load(spirc, state, context, tracks, start, 0)?,
+        Cmd::Resume {
+            context,
+            tracks,
+            start,
+            position_ms,
+        } => load(spirc, state, context, tracks, Some(start), position_ms)?,
         Cmd::Toggle => {
             if state.borrow().track.is_none() {
                 // nothing loaded yet: pick up wherever the account last was

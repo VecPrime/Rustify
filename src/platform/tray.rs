@@ -41,6 +41,8 @@ pub fn create(
         } else if e.id == show {
             if super::is_visible(hwnd) {
                 super::hide(hwnd);
+                // one more pass, so the app can let go of its pictures
+                menu_ctx.request_repaint();
             } else {
                 super::show(hwnd);
                 menu_ctx.request_repaint();

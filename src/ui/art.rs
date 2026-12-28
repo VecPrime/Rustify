@@ -26,6 +26,12 @@ fn key(url: &str, side: u32) -> String {
 }
 
 impl Textures {
+    /// Lets go of every picture; they reload as they come back into view.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.bytes = 0;
+    }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }

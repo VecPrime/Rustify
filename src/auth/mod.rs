@@ -22,6 +22,8 @@ pub const WEB_SCOPES: &[&str] = &[
     "user-library-modify",
     "user-follow-read",
     "playlist-read-private",
+    "playlist-modify-private",
+    "playlist-modify-public",
     "playlist-read-collaborative",
     "user-top-read",
     "user-read-recently-played",

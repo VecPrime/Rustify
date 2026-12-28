@@ -12,7 +12,7 @@ use std::time::Duration;
 use rand::seq::SliceRandom;
 use tokio::sync::{mpsc, Semaphore};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Page {
     Home,
     Search,
@@ -60,6 +60,8 @@ pub enum Event {
     Update(Update),
     Failed(String),
     Quit,
+    /// A song was added to the playlist with this ID.
+    Added(String, String),
 }
 
 #[derive(Clone)]
@@ -71,6 +73,10 @@ pub struct Backend {
     api: Arc<RwLock<Option<Api>>>,
     cache: ImageCache,
     art_slots: Arc<Semaphore>,
+}
+
+fn text_of(e: &anyhow::Error) -> String {
+    format!("{e:#}")
 }
 
 fn text(e: anyhow::Error) -> String {
@@ -334,6 +340,21 @@ impl Backend {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             Some(Event::Indexed(String::new(), String::new(), 0))
+        });
+    }
+
+    pub fn add_to_playlist(&self, id: String, name: String, uri: String) {
+        let Some(api) = self.api() else { return };
+        self.spawn(async move {
+            Some(match api.add_to_playlist(&id, &uri).await {
+                Ok(()) => Event::Added(id, name),
+                Err(e) if text_of(&e).contains("403") => Event::Failed(
+                    "Spotify said no. Sign out and back in once to allow adding, and pick a \
+                     playlist you can edit."
+                        .into(),
+                ),
+                Err(e) => Event::Failed(text(e)),
+            })
         });
     }
 

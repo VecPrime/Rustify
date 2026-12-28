@@ -1,6 +1,6 @@
 //! Blackout screen, trim editor, block list and sleep timer.
 use super::theme::{self, Icon};
-use super::{motion, App};
+use super::{motion, App, Undo};
 use crate::player::{rules::Trim, state::Sleep, Cmd};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder};
 use std::time::{Duration, Instant};
@@ -19,6 +19,7 @@ impl App {
         self.rules.songs.insert(uri.into(), name.into());
         self.rules.save();
         self.say(format!("Blocked {name}. It will be skipped."));
+        self.undo = Some(Undo::Song(uri.into()));
     }
 
     pub(super) fn block_artist(&mut self, name: &str) {
@@ -27,6 +28,18 @@ impl App {
             self.rules.save();
         }
         self.say(format!("Blocked {name}. Their songs will be skipped."));
+        self.undo = Some(Undo::Artist(name.into()));
+    }
+
+    pub(super) fn take_back(&mut self, undo: Undo) {
+        match undo {
+            Undo::Song(uri) => {
+                self.rules.songs.remove(&uri);
+            }
+            Undo::Artist(name) => self.rules.artists.retain(|a| *a != name),
+        }
+        self.rules.save();
+        self.say("Unblocked");
     }
 
     pub(super) fn sleep_menu(&mut self, ui: &mut Ui) {

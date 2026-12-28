@@ -10,6 +10,7 @@ mod motion;
 mod recent;
 mod screens;
 mod search;
+mod session;
 mod settings;
 mod side;
 mod theme;
@@ -92,6 +93,8 @@ pub struct App {
     pub track_changed: Instant,
     screen_changed: Instant,
     start_minimized: bool,
+    /// Page to load once signed in again.
+    reopen: Option<(Page, session::Known)>,
 
     pub rules: rules::Rules,
     pub filter: library::Filter,
@@ -127,6 +130,27 @@ pub struct App {
     quitting: Arc<AtomicBool>,
     tray: Option<tray_icon::TrayIcon>,
     cjk_loaded: bool,
+
+    history: Vec<(Page, session::Known)>,
+    forward: Vec<(Page, session::Known)>,
+    /// The list playback was last started from.
+    source: (Option<String>, Vec<String>),
+    /// Last time's song, shown until something plays.
+    restored: Option<crate::player::state::NowPlaying>,
+    restored_at: u32,
+    session_saved: Instant,
+    pub sort: library::Sort,
+    /// What the Undo button on the current message would take back.
+    pub undo: Option<Undo>,
+    mini: Option<session::Mini>,
+    hidden: bool,
+    hotkeys: Option<platform::hotkeys::Hotkeys>,
+}
+
+#[derive(Clone)]
+pub enum Undo {
+    Song(String),
+    Artist(String),
 }
 
 /// What a file dialog came back with.
@@ -271,6 +295,7 @@ impl App {
             track_changed: Instant::now(),
             screen_changed: Instant::now(),
             start_minimized: std::env::args().any(|a| a == "--minimized"),
+            reopen: None,
             rules: rules::Rules::load(),
             filter: Default::default(),
             lyric_index: library::load_lyrics(),
@@ -315,7 +340,20 @@ impl App {
             quitting,
             tray: tray,
             cjk_loaded: false,
+            history: Vec::new(),
+            forward: Vec::new(),
+            source: Default::default(),
+            restored: None,
+            restored_at: 0,
+            session_saved: Instant::now(),
+            sort: Default::default(),
+            undo: None,
+            mini: None,
+            hidden: false,
+            hotkeys: None,
         };
+        app.restore_session();
+        app.apply_hotkeys();
         rules::set(app.rules.clone());
         #[cfg(feature = "demo")]
         app.demo();
@@ -323,14 +361,61 @@ impl App {
         app
     }
 
+    fn restore_session(&mut self) {
+        if cfg!(feature = "demo") || !self.signed_in || !self.settings.resume {
+            return;
+        }
+        let Some(saved) = session::load() else { return };
+        self.source = (saved.context, saved.tracks);
+        self.restored = saved.track;
+        self.restored_at = saved.position_ms;
+        if saved.page != Page::Home {
+            self.page = saved.page.clone();
+            if !matches!(saved.page, Page::Search | Page::Settings) {
+                // opened once signed in
+                self.reopen = Some((saved.page, saved.known));
+            }
+        }
+        self.keep_restored();
+    }
+
+    /// Turns the system-wide shortcuts on or off to match the setting.
+    pub fn apply_hotkeys(&mut self) {
+        if !self.settings.hotkeys {
+            self.hotkeys = None;
+            return;
+        }
+        if self.hotkeys.is_some() {
+            return;
+        }
+        let backend = self.backend.clone();
+        let started = platform::hotkeys::Hotkeys::start(
+            self.cmds.clone(),
+            self.player_rx.clone(),
+            move |uri| backend.set_saved(uri, true),
+        );
+        if let Some((keys, taken)) = started {
+            self.hotkeys = Some(keys);
+            if taken > 0 {
+                self.say(format!("{taken} shortcuts are already used by another program."));
+            }
+        }
+    }
+
     /// Never blocks: if the engine is busy the click is dropped, not queued forever.
     pub fn send(&mut self, cmd: Cmd) {
+        let Some(cmd) = self.intercept(cmd) else { return };
+        if let Cmd::Load { context, tracks, .. } = &cmd {
+            self.source = (context.clone(), tracks.clone());
+            self.restored = None;
+        }
         if self.cmds.try_send(cmd).is_err() {
             self.say("The player is busy. Try again.");
         }
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
+        self.undo = None;
         self.toast = Some((text.into(), Instant::now()));
     }
 
@@ -488,6 +573,14 @@ impl App {
         if self.page == page && self.content.contains_key(&page) {
             return;
         }
+        if self.page != page {
+            self.push_history();
+        }
+        self.show_page(ctx, page, known);
+    }
+
+    fn show_page(&mut self, ctx: &egui::Context, page: Page, known: session::Known) {
+        self.sort = Default::default();
         self.page = page.clone();
         self.page_changed = Instant::now();
         motion::page_changed(ctx);
@@ -544,6 +637,12 @@ impl App {
         self.content.clear();
         self.sidebar.clear();
         self.saved.clear();
+        self.history.clear();
+        self.forward.clear();
+        self.restored = None;
+        self.source = Default::default();
+        self.now.track = None;
+        let _ = std::fs::remove_file(crate::config::data_dir().join("session.json"));
         self.page = Page::Home;
         self.screen = Screen::Setup;
     }
@@ -568,6 +667,9 @@ impl App {
                 self.signed_in = true;
                 self.backend.sidebar();
                 self.backend.open(Page::Home, None);
+                if let Some((page, known)) = self.reopen.take() {
+                    self.backend.open(page, known);
+                }
                 if first {
                     self.send(Cmd::Restart);
                 }
@@ -669,6 +771,13 @@ impl App {
                 self.installing = false;
                 self.say(e);
             }
+            Event::Added(id, name) => {
+                // the cached copy is now out of date
+                if self.page != Page::Playlist(id.clone()) {
+                    self.content.remove(&Page::Playlist(id));
+                }
+                self.say(format!("Added to {name}"));
+            }
             Event::Quit => {
                 self.quitting.store(true, Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -694,6 +803,11 @@ impl App {
                 }
             }
         }
+        self.keep_restored();
+        if self.session_saved.elapsed() > Duration::from_secs(10) {
+            self.session_saved = Instant::now();
+            self.save_session();
+        }
         if let Some(track) = self.now.track.clone() {
             if track.uri != self.last_uri {
                 let changed = !self.last_uri.is_empty();
@@ -705,7 +819,9 @@ impl App {
                     platform::system::notify(&track.title, &track.artists);
                 }
                 self.lyrics = None;
-                self.backend.check_saved(track.uri.clone());
+                if self.signed_in {
+                    self.backend.check_saved(track.uri.clone());
+                }
             }
 
             if self.drawer == Some(Drawer::Lyrics) && self.lyrics.is_none() {
@@ -720,10 +836,12 @@ impl App {
                 );
             }
         }
+        // while hidden, keep the colours we have rather than reloading pictures
         let cover_accent = self
             .now
             .track
             .as_ref()
+            .filter(|_| !self.hidden)
             .and_then(|t| t.cover.clone())
             .and_then(|url| self.textures.accent(&self.backend, &url, 256));
         let own = Color32::from_rgb(
@@ -731,11 +849,13 @@ impl App {
             self.settings.accent[1],
             self.settings.accent[2],
         );
-        self.accent_target = match self.settings.accent_mode {
-            AccentMode::Custom => own,
-            AccentMode::Background => self.backdrop.accent().unwrap_or(own),
-            AccentMode::Album => cover_accent.unwrap_or(own),
-        };
+        if !self.hidden {
+            self.accent_target = match self.settings.accent_mode {
+                AccentMode::Custom => own,
+                AccentMode::Background => self.backdrop.accent().unwrap_or(own),
+                AccentMode::Album => cover_accent.unwrap_or(own),
+            };
+        }
         self.refresh_logo(ctx);
         if matches!(self.drawer, Some(Drawer::Queue | Drawer::NowPlaying)) {
             let missing: Vec<String> = self
@@ -882,6 +1002,7 @@ impl eframe::App for App {
                 CloseAction::Tray if self.tray.is_some() && self.hwnd != 0 => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     platform::hide(self.hwnd);
+                    ctx.request_repaint();
                 }
                 CloseAction::Minimize | CloseAction::Tray => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -900,16 +1021,36 @@ impl eframe::App for App {
             ctx.set_zoom_factor(self.settings.zoom);
             self.save_settings();
         }
+        self.follow_visibility(ctx);
         self.take_picks(ctx);
         self.sync(ctx);
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_session();
+        library::save_lyrics(&self.lyric_index);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.hidden {
+            return;
+        }
+        self.shortcuts(&ctx);
         let full = ui.max_rect();
         theme::background(ui, full, self.accent);
         if let Some(e) = self.backdrop.paint(ui, full, self.settings.bg_dim) {
             self.say(e);
+        }
+        if self.mini.is_some() && matches!(self.screen, Screen::Main) {
+            self.mini_player(ui, full);
+            self.tick(&ctx);
+            return;
+        }
+        // The window takes a frame or two to grow back after the mini player.
+        if full.width() < 640.0 || full.height() < 400.0 {
+            ctx.request_repaint();
+            return;
         }
         match self.screen {
             Screen::Splash => {
@@ -934,7 +1075,29 @@ impl eframe::App for App {
         }
         self.extras(ui, full);
         self.overlays(ui, full);
+        self.tick(&ctx);
+    }
+}
 
+impl App {
+    /// Frees pictures while the window is out of sight and brings them back after.
+    fn follow_visibility(&mut self, ctx: &egui::Context) {
+        let hidden = ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+            || !platform::is_visible(self.hwnd) && self.hwnd != 0;
+        if hidden == self.hidden {
+            return;
+        }
+        self.hidden = hidden;
+        if hidden {
+            self.save_session();
+            self.textures.clear();
+            self.backdrop.release();
+        } else {
+            self.apply_settings(ctx);
+        }
+    }
+
+    fn tick(&self, ctx: &egui::Context) {
         // Only tick while something on screen is actually moving.
         if self.now.playing
             && matches!(self.screen, Screen::Main)

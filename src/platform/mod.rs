@@ -1,5 +1,6 @@
 //! Windows integration: window show/hide, memory use, single instance.
 pub mod discord;
+pub mod hotkeys;
 pub mod media;
 pub mod system;
 pub mod tray;

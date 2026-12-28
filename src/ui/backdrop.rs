@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// Memory allowed for the frames of one animated background.
-const GIF_BUDGET: usize = 64 * 1024 * 1024;
+const GIF_BUDGET: usize = 24 * 1024 * 1024;
 
 struct Frame {
     sharp: ColorImage,
@@ -112,11 +112,21 @@ pub struct Backdrop {
     frame: usize,
     next_at: f64,
     fade_from: f64,
+    /// Kept while the picture itself is let go.
+    accent: Option<Color32>,
 }
 
 impl Backdrop {
     pub fn accent(&self) -> Option<Color32> {
-        self.picture.as_ref().map(|p| p.accent)
+        self.accent
+    }
+
+    /// Lets go of the decoded picture; `set` brings it back.
+    pub fn release(&mut self) {
+        self.wanted = None;
+        self.loading = None;
+        self.picture = None;
+        self.textures = None;
     }
 
     pub fn loading(&self) -> bool {
@@ -147,6 +157,9 @@ impl Backdrop {
         if self.wanted.as_ref().map(|w| &w.0) != wanted.as_ref().map(|w| &w.0) {
             self.picture = None;
             self.textures = None;
+        }
+        if wanted.is_none() {
+            self.accent = None;
         }
         self.wanted = wanted.clone();
         self.loading = wanted.map(|(path, blur)| {
@@ -192,6 +205,7 @@ impl Backdrop {
             match rx.try_recv() {
                 Ok(Ok(picture)) => {
                     self.loading = None;
+                    self.accent = Some(picture.accent);
                     self.picture = Some(picture);
                     self.frame = 0;
                     if self.textures.is_none() {
@@ -199,6 +213,12 @@ impl Backdrop {
                     }
                     self.upload(&ctx);
                     self.next_at = now;
+                    // a still picture now lives in the texture; no need for a second copy
+                    if let Some(p) = &mut self.picture {
+                        if p.frames.len() == 1 {
+                            p.frames = Vec::new();
+                        }
+                    }
                 }
                 Ok(Err(e)) => {
                     self.loading = None;
