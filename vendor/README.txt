@@ -1,2 +1,2 @@
-These are copies of librespot 0.8.0 crates (https://github.com/librespot-org/librespot),
-MIT licensed, with the small changes described in docs/DEVELOPMENT.md.
+This is a copy of librespot-playback 0.8.0 (https://github.com/librespot-org/librespot),
+MIT licensed, with the small change described in docs/DEVELOPMENT.md.

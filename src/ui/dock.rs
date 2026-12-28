@@ -1,17 +1,23 @@
 //! Floating now-playing bar.
 use super::theme::{self, Icon};
-use super::{App, Drawer};
+use super::{motion, App, Drawer};
 use crate::player::{state::Repeat, Cmd};
 use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, Ui, UiBuilder};
 
 impl App {
     pub(super) fn dock(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
-        let side = (rect.width() * 0.27).clamp(200.0, 340.0);
+        let side = (rect.width() * 0.29).clamp(240.0, 350.0);
         let track = self.now.track.clone();
 
         // left: cover, title, like
-        let art = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
+        // a new song slides up into place
+        let fresh = motion::progress(self.track_changed.elapsed().as_secs_f32(), 0.65);
+        if fresh < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let art = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()))
+            .shrink((1.0 - fresh) * 10.0);
         let cover = track.as_ref().and_then(|t| t.cover.clone());
         self.textures
             .paint(ui, &self.backend, art, cover.as_deref(), 256, 12.0);
@@ -21,15 +27,19 @@ impl App {
         );
         match &track {
             Some(t) => {
-                theme::text_at(ui, text, Align2::LEFT_CENTER, &t.title, 15.0, theme::TEXT);
+                let text = text.translate(vec2(0.0, (1.0 - fresh) * 14.0));
+                let opacity = ui.opacity();
+                ui.multiply_opacity(fresh);
+                theme::text_at(ui, text, Align2::LEFT_CENTER, &t.title, 15.0, theme::text());
                 theme::text_at(
                     ui,
                     text.translate(vec2(0.0, 20.0)),
                     Align2::LEFT_CENTER,
                     &t.artists,
                     12.5,
-                    theme::DIM,
+                    theme::dim(),
                 );
+                ui.set_opacity(opacity);
                 let saved = self.saved.get(&t.uri).copied().unwrap_or(false);
                 let at = Rect::from_center_size(
                     pos2(rect.left() + side - 17.0, rect.center().y),
@@ -53,7 +63,7 @@ impl App {
                 Align2::LEFT_CENTER,
                 "Nothing playing",
                 14.0,
-                theme::DIM,
+                theme::dim(),
             ),
         }
 
@@ -94,17 +104,24 @@ impl App {
             (Icon::Play, "Play")
         };
         let (play, response) = row.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-        let hover = row
-            .ctx()
-            .animate_bool_with_time(response.id, response.hovered(), 0.15);
-        row.painter()
-            .circle_filled(play.center(), 20.0 + hover * 2.0, theme::TEXT);
+        let hover = motion::toggle(row.ctx(), response.id, response.hovered(), 0.22);
+        let press = motion::toggle(
+            row.ctx(),
+            response.id.with("press"),
+            response.is_pointer_button_down_on(),
+            0.12,
+        );
+        row.painter().circle_filled(
+            play.center(),
+            20.0 + hover * 2.5 - press * 3.0,
+            theme::text(),
+        );
         if self.now.loading {
             egui::Spinner::new()
-                .color(theme::BASE)
+                .color(theme::base())
                 .paint_at(&row, play.shrink(12.0));
         } else {
-            theme::paint_icon(row.painter(), play.center(), 14.0, icon, theme::BASE);
+            theme::paint_icon(row.painter(), play.center(), 14.0, icon, theme::base());
         }
         if response.on_hover_text(label).clicked() {
             self.send(Cmd::Toggle);
@@ -142,7 +159,7 @@ impl App {
             Align2::RIGHT_CENTER,
             &theme::clock(position),
             11.5,
-            theme::DIM,
+            theme::dim(),
         );
         theme::text_at(
             ui,
@@ -150,7 +167,7 @@ impl App {
             Align2::LEFT_CENTER,
             &theme::clock(duration),
             11.5,
-            theme::DIM,
+            theme::dim(),
         );
         let bar = Rect::from_min_max(
             pos2(centre.left() + 50.0, y),
@@ -190,7 +207,7 @@ impl App {
         );
         row.spacing_mut().item_spacing.x = 4.0;
         let volume = self.drag_volume.unwrap_or(self.now.volume);
-        let width = (right.width() - 108.0).clamp(60.0, 120.0);
+        let width = (right.width() - 178.0).clamp(40.0, 110.0);
         let (at, done) = theme::slider(
             &mut row,
             egui::Id::unique("volume"),
@@ -228,9 +245,11 @@ impl App {
             }
             self.send(Cmd::Volume(to));
         }
+        self.sleep_menu(&mut row);
         for (drawer, icon, label) in [
             (Drawer::Queue, Icon::Queue, "Queue"),
             (Drawer::Lyrics, Icon::Lyrics, "Lyrics"),
+            (Drawer::NowPlaying, Icon::Album, "Now playing"),
         ] {
             if theme::icon_button(
                 &mut row,

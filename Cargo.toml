@@ -1,6 +1,6 @@
 [package]
-name = "glasswave"
-version = "1.0.1"
+name = "rustify"
+version = "2.0.0"
 edition = "2021"
 description = "Lightweight native Spotify Premium client"
 publish = false
@@ -18,7 +18,7 @@ dirs = "6"
 open = "5"
 sha1 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2"] }
 rspotify = { version = "0.16.1", default-features = false, features = ["client-reqwest", "reqwest-rustls-tls"] }
 librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
 librespot-playback = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots", "rodio-backend"] }
@@ -26,7 +26,10 @@ librespot-connect = { version = "0.8.0", default-features = false }
 librespot-metadata = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
 librespot-oauth = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+cpal = "0.16"
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
+url = "2"
 keyring = { version = "3", features = ["windows-native"] }
 tray-icon = { version = "0.29", default-features = false }
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
@@ -35,16 +38,19 @@ minisign-verify = "0.2"
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
+    "Win32_System_Registry",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [patch.crates-io]
 librespot-connect = { path = "vendor/librespot-connect" }
 librespot-core = { path = "vendor/librespot-core" }
+librespot-playback = { path = "vendor/librespot-playback" }
 
 [profile.release]
 opt-level = 3

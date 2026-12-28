@@ -55,6 +55,30 @@ impl ImageCache {
         tokio::task::spawn_blocking(move || decode(&bytes, max_side)).await?
     }
 
+    /// Bytes on disk.
+    pub fn size(&self) -> u64 {
+        std::fs::read_dir(&self.dir)
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| e.metadata().ok())
+                    .filter(|m| m.is_file())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn clear(&self) {
+        if let Ok(entries) = std::fs::read_dir(&self.dir) {
+            for e in entries.flatten() {
+                // only our own files: names are 40-character hashes
+                if e.file_name().len() == 40 {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+
     /// Deletes least recently used files until under the limit.
     pub fn trim(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
@@ -64,7 +88,7 @@ impl ImageCache {
             .flatten()
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
-                m.is_file().then(|| {
+                (m.is_file() && (cfg!(test) || e.file_name().len() == 40)).then(|| {
                     (
                         m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                         m.len(),

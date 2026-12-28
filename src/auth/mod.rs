@@ -27,14 +27,23 @@ pub const WEB_SCOPES: &[&str] = &[
     "user-read-recently-played",
 ];
 
-const SERVICE: &str = "Glasswave";
+const SERVICE: &str = "Rustify";
+/// The app's earlier name; sign-ins saved under it are moved across.
+const OLD_SERVICE: &str = "Glasswave";
 
 fn entry(name: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, name).context("Windows Credential Manager is unavailable")
 }
 
 fn load_secret(name: &str) -> Option<String> {
-    entry(name).ok()?.get_password().ok()
+    if let Ok(secret) = entry(name).ok()?.get_password() {
+        return Some(secret);
+    }
+    let old = keyring::Entry::new(OLD_SERVICE, name).ok()?;
+    let secret = old.get_password().ok()?;
+    save_secret(name, &secret);
+    let _ = old.delete_credential();
+    Some(secret)
 }
 
 fn save_secret(name: &str, value: &str) {
@@ -192,9 +201,9 @@ async fn wait_for_code(listener: TcpListener, state: &str) -> Result<String> {
         let (status, message) = match &parsed {
             Some(Ok(_)) => (
                 "200 OK",
-                "Signed in. Return to Glasswave for one more approval.",
+                "Signed in. Return to Rustify for one more approval.",
             ),
-            Some(Err(_)) => ("400 Bad Request", "Sign-in failed. Return to Glasswave."),
+            Some(Err(_)) => ("400 Bad Request", "Sign-in failed. Return to Rustify."),
             None => ("404 Not Found", ""),
         };
         let body = format!(
@@ -242,7 +251,7 @@ fn stream_client() -> Result<librespot_oauth::OAuthClient> {
         OAuthClientBuilder::new(STREAM_CLIENT_ID, STREAM_REDIRECT, vec!["streaming"])
             .open_in_browser()
             .with_custom_message(
-                "Playback approved. You can close this tab and return to Glasswave.",
+                "Playback approved. You can close this tab and return to Rustify.",
             )
             .build()?,
     )
@@ -255,7 +264,7 @@ pub async fn stream_sign_in() -> Result<String> {
         tokio::task::spawn_blocking(|| -> Result<_> { Ok(stream_client()?.get_access_token()?) });
     let token = tokio::time::timeout(Duration::from_secs(300), waiting)
         .await
-        .map_err(|_| anyhow!("playback approval timed out; restart Glasswave and try again"))???;
+        .map_err(|_| anyhow!("playback approval timed out; restart Rustify and try again"))???;
     save_secret("stream-refresh", &token.refresh_token);
     Ok(token.access_token)
 }

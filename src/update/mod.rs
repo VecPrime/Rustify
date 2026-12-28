@@ -6,7 +6,7 @@ use semver::Version;
 use serde::Deserialize;
 
 const PUBLIC_KEY: &str = include_str!("../../assets/update.pub");
-pub const SETUP_NAME: &str = "Glasswave-setup.exe";
+pub const SETUP_NAME: &str = "Rustify-setup.exe";
 
 #[derive(Debug, Clone)]
 pub struct Update {

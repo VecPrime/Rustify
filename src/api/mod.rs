@@ -200,24 +200,41 @@ impl Api {
         Ok((album, tracks))
     }
 
+    /// The whole discography, ten at a time (the most a new developer app may ask for).
     pub async fn artist_albums(&self, id: &str) -> Result<Vec<Album>> {
-        let page: Page<Album> = self
-            .get(&format!("/artists/{id}/albums"), &[("limit", "10")])
+        let mut all = Vec::new();
+        let mut page: Page<Album> = self
+            .get(
+                &format!("/artists/{id}/albums"),
+                &[("include_groups", "album,single,compilation"), ("limit", "10")],
+            )
             .await?;
-        Ok(page.list())
+        loop {
+            let next = page.next.take();
+            all.extend(page.list());
+            match next {
+                Some(url) if all.len() < 100 => page = self.get(&url, &[]).await?,
+                _ => return Ok(all),
+            }
+        }
     }
 
-    pub async fn search(&self, q: &str) -> Result<SearchResults> {
+    pub async fn search(&self, q: &str, types: &str) -> Result<SearchResults> {
         // New developer apps are capped at 10 results per type.
         self.get(
             "/search",
             &[
                 ("q", q),
-                ("type", "track,artist,album,playlist"),
+                ("type", types),
                 ("limit", "10"),
             ],
         )
         .await
+    }
+
+    /// Opens the connection (and renews the token) before it's needed.
+    pub async fn warm(&self) {
+        let _ = self.send(Method::GET, "/me", &[]).await;
     }
 
     /// Names for queued URIs (up to 50 at a time).

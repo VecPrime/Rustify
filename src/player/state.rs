@@ -54,6 +54,13 @@ pub struct PlayerState {
     pub volume: u8,
     pub upcoming: Vec<(String, bool)>,
     pub notice: Option<String>,
+    pub sleep: Option<Sleep>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sleep {
+    At(Instant),
+    EndOfTrack,
 }
 
 impl PlayerState {

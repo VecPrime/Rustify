@@ -14,7 +14,7 @@ pub fn spawn(
 ) {
     std::thread::spawn(move || {
         let config = PlatformConfig {
-            dbus_name: "glasswave",
+            dbus_name: "rustify",
             display_name: crate::config::APP_NAME,
             hwnd: (hwnd != 0).then_some(hwnd as *mut std::ffi::c_void),
         };

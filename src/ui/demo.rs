@@ -150,7 +150,87 @@ impl App {
                     .collect(),
             )),
         ));
+        if let Ok(path) = std::env::var("GW_BG") {
+            self.settings.background = Some(path.into());
+            self.settings.accent_mode = crate::config::AccentMode::Background;
+        }
+        self.settings.light = std::env::var("GW_LIGHT").is_ok();
+        self.light = if self.settings.light { 1.0 } else { 0.0 };
+        self.settings.pins = self
+            .sidebar
+            .iter()
+            .take(3)
+            .enumerate()
+            .map(|(i, p)| crate::config::Pin {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                owner: String::new(),
+                image: Some(url(i + 1)),
+            })
+            .collect();
+        self.recents.0 = (0..5)
+            .map(|i| super::search::recent_track(&tracks[i]))
+            .collect();
         match view.as_str() {
+            "search" => self.page = Page::Search,
+            "results" => {
+                self.page = Page::Search;
+                self.search.query = "lantern".into();
+            }
+            "playback" | "sound" | "general" | "storage" | "appearance" => {
+                self.page = Page::Settings;
+                self.tab = match view.as_str() {
+                    "playback" => super::settings::Tab::Playback,
+                    "sound" => super::settings::Tab::Sound,
+                    "general" => super::settings::Tab::General,
+                    "storage" => super::settings::Tab::Storage,
+                    _ => super::settings::Tab::Appearance,
+                };
+                self.settings.eq_on = true;
+                self.settings.eq = [6.0, 3.0, 0.0, -2.0, 2.0, 5.0];
+            }
+            "artist" => {
+                self.page = Page::Artist("r".into());
+                let album = |i: usize, kind: &str, n: u32| Album {
+                    id: format!("al{i}"),
+                    name: TITLES[i].into(),
+                    album_type: kind.into(),
+                    total_tracks: n,
+                    images: vec![Image {
+                        url: url(i),
+                        width: 300,
+                    }],
+                    ..Default::default()
+                };
+                self.content.insert(
+                    self.page.clone(),
+                    Content {
+                        title: BANDS[0].into(),
+                        albums: vec![
+                            album(0, "album", 11),
+                            album(1, "album", 10),
+                            album(2, "single", 5),
+                            album(3, "single", 1),
+                            album(4, "single", 2),
+                        ],
+                        ..Default::default()
+                    },
+                );
+            }
+            "filter" => {
+                self.page = Page::Liked;
+                self.filter.in_lyrics = true;
+                self.filter.text = "hold the light".into();
+                for i in [0, 4, 7] {
+                    self.lyric_index
+                        .insert(format!("spotify:track:demo{i}"), "hold the light".into());
+                }
+            }
+            "blackout" => self.blackout = true,
+            "trim" => {
+                self.start_trim("spotify:track:demo0", "Paper Lanterns");
+            }
+            "nowplaying" => self.drawer = Some(Drawer::NowPlaying),
             "paused" => self.now.playing = false,
             "liked" => self.page = Page::Liked,
             "settings" => {

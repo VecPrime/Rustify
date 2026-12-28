@@ -2,12 +2,14 @@
 use crate::api::{models::*, Api};
 use crate::auth::{self, WebAuth};
 use crate::cache::{Art, ImageCache, DISK_LIMIT};
+use crate::config::{ProxyMode, Settings};
 use crate::lyrics::{self, Lyrics};
 use crate::update::{self, Update};
 use eframe::egui;
 use std::future::Future;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
+use rand::seq::SliceRandom;
 use tokio::sync::{mpsc, Semaphore};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -45,11 +47,16 @@ pub enum Event {
     Content(Page, Content),
     More(Page, Vec<Track>, Option<String>),
     Sidebar(Vec<Playlist>),
-    Search(u64, Result<SearchResults, String>),
+    /// Generation, whether this is the tracks half, and the answer.
+    Search(u64, bool, Result<SearchResults, String>),
     Lyrics(String, Lyrics),
     Art(String, Option<Art>),
     Names(Vec<Track>),
     Saved(String, bool),
+    /// Every track of a list, already in the order to play it.
+    Shuffled(Vec<String>),
+    /// Lyrics collected for the library search: (track URI, words) and how many remain.
+    Indexed(String, String, usize),
     Update(Update),
     Failed(String),
     Quit,
@@ -74,19 +81,30 @@ impl Backend {
     pub fn new(
         runtime: tokio::runtime::Handle,
         ctx: egui::Context,
+        settings: &Settings,
     ) -> (Self, mpsc::Receiver<Event>) {
         let (tx, rx) = mpsc::channel(128);
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .user_agent(concat!(
-                "Glasswave/",
+                "Rustify/",
                 env!("CARGO_PKG_VERSION"),
-                " (https://github.com/VecPrime/Glasswave)"
+                " (https://github.com/VecPrime/Rustify)"
             ))
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
-        let cache = ImageCache::new(crate::config::data_dir().join("art"), DISK_LIMIT);
+            .pool_idle_timeout(Duration::from_secs(300))
+            .tcp_keepalive(Duration::from_secs(60));
+        match settings.proxy_mode {
+            ProxyMode::Off => http = http.no_proxy(),
+            ProxyMode::Custom => {
+                if let Some(p) = settings.proxy().and_then(|p| reqwest::Proxy::all(p).ok()) {
+                    http = http.proxy(p);
+                }
+            }
+            ProxyMode::Auto => {}
+        }
+        let http = http.build().unwrap_or_default();
+        let cache = ImageCache::new(settings.cache_path(), DISK_LIMIT);
         let trimmer = cache.clone();
         runtime.spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(600));
@@ -103,7 +121,7 @@ impl Backend {
             http,
             api: Default::default(),
             cache,
-            art_slots: Arc::new(Semaphore::new(4)),
+            art_slots: Arc::new(Semaphore::new(8)),
         };
         (backend, rx)
     }
@@ -217,12 +235,26 @@ impl Backend {
     }
 
     pub fn search(&self, generation: u64, query: String) {
+        // Songs are what people are usually after, so they get their own quick request
+        // instead of waiting for everything else.
+        for (tracks, types) in [(true, "track"), (false, "artist,album,playlist")] {
+            let Some(api) = self.api() else { return };
+            let query = query.clone();
+            self.spawn(async move {
+                Some(Event::Search(
+                    generation,
+                    tracks,
+                    api.search(&query, types).await.map_err(text),
+                ))
+            });
+        }
+    }
+
+    pub fn warm(&self) {
         let Some(api) = self.api() else { return };
         self.spawn(async move {
-            Some(Event::Search(
-                generation,
-                api.search(&query).await.map_err(text),
-            ))
+            api.warm().await;
+            None
         });
     }
 
@@ -243,6 +275,65 @@ impl Backend {
                     Lyrics::None
                 });
             Some(Event::Lyrics(uri, found))
+        });
+    }
+
+    pub fn set_cache_dir(&mut self, dir: std::path::PathBuf) {
+        self.cache = ImageCache::new(dir, DISK_LIMIT);
+    }
+
+    pub fn cache(&self) -> ImageCache {
+        self.cache.clone()
+    }
+
+    /// Gathers every track of the given lists and shuffles them properly (Fisher–Yates).
+    pub fn shuffle_all(&self, pages: Vec<Page>, have: Vec<Track>) {
+        let api = self.api();
+        self.spawn(async move {
+            let mut tracks = have;
+            if let Some(api) = api {
+                for page in pages {
+                    let mut next = None;
+                    loop {
+                        let result = match &page {
+                            Page::Liked => api.liked(next.take()).await,
+                            Page::Playlist(id) => api.playlist_items(id, next.take()).await,
+                            _ => break,
+                        };
+                        match result {
+                            Ok((more, url)) => {
+                                tracks.extend(more);
+                                next = url;
+                            }
+                            Err(e) => return Some(Event::Failed(text(e))),
+                        }
+                        if next.is_none() || tracks.len() >= 10_000 {
+                            break;
+                        }
+                    }
+                }
+            }
+            Some(Event::Shuffled(shuffled(&tracks)))
+        });
+    }
+
+    pub fn index_lyrics(&self, tracks: Vec<Track>) {
+        let me = self.clone();
+        self.spawn(async move {
+            let total = tracks.len();
+            for (i, t) in tracks.into_iter().enumerate() {
+                let album = t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                let found =
+                    lyrics::fetch(&me.http, &t.name, &t.artist_line(), &album, t.duration_ms).await;
+                // a failed request is left out so it's tried again next time
+                if let Ok(found) = found {
+                    me.progress(Event::Indexed(t.uri, found.searchable(), total - i - 1))
+                        .await;
+                }
+                // be polite to a free service
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Some(Event::Indexed(String::new(), String::new(), 0))
         });
     }
 
@@ -301,6 +392,20 @@ impl Backend {
             })
         });
     }
+}
+
+/// A uniformly random order of the playable tracks, without repeats.
+pub fn shuffled(tracks: &[Track]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut uris: Vec<String> = tracks
+        .iter()
+        .filter(|t| !t.is_local && !t.uri.is_empty())
+        .filter(|t| seen.insert(t.uri.as_str()))
+        .map(|t| t.uri.clone())
+        .collect();
+    uris.shuffle(&mut rand::thread_rng());
+    uris.truncate(3000);
+    uris
 }
 
 async fn fill(api: &Api, page: &Page, c: &mut Content) -> anyhow::Result<()> {

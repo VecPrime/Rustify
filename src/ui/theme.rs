@@ -1,31 +1,102 @@
 //! "Liquid Glass": soft accent-tinted light behind translucent, rim-lit panels.
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use eframe::egui::{
     self, epaint, pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Margin, Mesh, Pos2, Rect,
     Response, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 
-pub const TEXT: Color32 = Color32::from_rgb(238, 240, 248);
-pub const DIM: Color32 = Color32::from_rgb(156, 163, 184);
-pub const BASE: Color32 = Color32::from_rgb(11, 13, 20);
+static LIGHT: AtomicU32 = AtomicU32::new(0);
+static GLASS: AtomicU32 = AtomicU32::new(66);
+static BASE: AtomicU32 = AtomicU32::new(0);
 
+/// How far between dark (0) and light (1) we are; animated while switching.
+fn light() -> f32 {
+    f32::from_bits(LIGHT.load(Relaxed))
+}
+
+pub fn set_palette(light: f32, base: Color32, glass: u8) {
+    LIGHT.store(light.to_bits(), Relaxed);
+    BASE.store(u32::from_le_bytes(base.to_array()), Relaxed);
+    GLASS.store(u32::from(glass), Relaxed);
+}
+
+pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+    Color32::from_rgba_premultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+pub const DARK_BASE: Color32 = Color32::from_rgb(11, 13, 20);
+pub const LIGHT_BASE: Color32 = Color32::from_rgb(232, 236, 246);
+
+pub fn text() -> Color32 {
+    lerp(
+        Color32::from_rgb(238, 240, 248),
+        Color32::from_rgb(22, 25, 38),
+        light(),
+    )
+}
+
+pub fn dim() -> Color32 {
+    lerp(
+        Color32::from_rgb(166, 173, 194),
+        Color32::from_rgb(80, 88, 112),
+        light(),
+    )
+}
+
+pub fn base() -> Color32 {
+    Color32::from(u32_color(BASE.load(Relaxed)))
+}
+
+fn u32_color(v: u32) -> Color32 {
+    let [r, g, b, _] = v.to_le_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// A see-through highlight: white on dark, ink on light.
 pub fn white(alpha: u8) -> Color32 {
-    Color32::from_white_alpha(alpha)
+    let l = light();
+    let channel = (255.0 * (1.0 - l)) as u8;
+    let alpha = f32::from(alpha) * (1.0 - l * 0.25);
+    Color32::from_rgba_unmultiplied(channel, channel, channel, alpha as u8)
 }
 
 pub fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8)
 }
 
-pub fn apply(ctx: &egui::Context, accent: Color32) {
+/// Black or white, whichever reads on `c`.
+pub fn on(c: Color32) -> Color32 {
+    let y = 0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b());
+    if y > 140.0 {
+        Color32::from_rgb(12, 14, 20)
+    } else {
+        Color32::WHITE
+    }
+}
+
+pub fn apply(ctx: &egui::Context, accent: Color32, animation_time: f32) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.global_style_mut(|style| {
         let v = &mut style.visuals;
-        v.override_text_color = Some(TEXT);
+        v.dark_mode = light() < 0.5;
+        v.override_text_color = Some(text());
         v.panel_fill = Color32::TRANSPARENT;
-        v.window_fill = Color32::from_rgb(22, 26, 38);
-        v.extreme_bg_color = white(10);
+        v.window_fill = lerp(
+            Color32::from_rgb(22, 26, 38),
+            Color32::from_rgb(246, 248, 253),
+            light(),
+        );
+        v.window_stroke = Stroke::new(1.0, white(30));
+        v.extreme_bg_color = white(14);
+        v.text_edit_bg_color = Some(white(14));
         v.selection.bg_fill = alpha(accent, 0.45);
-        v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.selection.stroke = Stroke::new(1.0, text());
         v.hyperlink_color = accent;
         for w in [
             &mut v.widgets.noninteractive,
@@ -35,12 +106,19 @@ pub fn apply(ctx: &egui::Context, accent: Color32) {
             &mut v.widgets.open,
         ] {
             w.corner_radius = CornerRadius::same(10);
+            w.fg_stroke.color = text();
         }
-        v.widgets.inactive.weak_bg_fill = white(14);
-        v.widgets.inactive.bg_fill = white(22);
-        v.widgets.hovered.weak_bg_fill = white(30);
-        v.widgets.hovered.bg_fill = white(36);
-        v.widgets.active.weak_bg_fill = alpha(accent, 0.45);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, white(24));
+        v.widgets.inactive.weak_bg_fill = alpha(accent, 0.14);
+        v.widgets.inactive.bg_fill = white(30);
+        v.widgets.hovered.weak_bg_fill = alpha(accent, 0.30);
+        v.widgets.hovered.bg_fill = white(44);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, alpha(accent, 0.7));
+        v.widgets.hovered.expansion = 2.0;
+        v.widgets.active.weak_bg_fill = alpha(accent, 0.55);
+        v.widgets.active.expansion = 0.0;
+        v.widgets.open.weak_bg_fill = alpha(accent, 0.30);
+        style.animation_time = animation_time;
         style.spacing.item_spacing = vec2(10.0, 8.0);
         style.spacing.button_padding = vec2(14.0, 7.0);
         style.interaction.selectable_labels = false;
@@ -71,7 +149,7 @@ fn blob(mesh: &mut Mesh, center: Pos2, radius: f32, color: Color32) {
 
 pub fn background(ui: &Ui, rect: Rect, accent: Color32) {
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, BASE);
+    painter.rect_filled(rect, 0.0, base());
     let mut mesh = Mesh::default();
     let w = rect.width();
     blob(
@@ -95,6 +173,13 @@ pub fn background(ui: &Ui, rect: Rect, accent: Color32) {
     painter.add(Shape::mesh(mesh));
 }
 
+#[derive(Clone, Copy)]
+pub struct Frost {
+    pub texture: egui::TextureId,
+    pub screen: Rect,
+    pub uv: Rect,
+}
+
 /// A glass slab: faint fill, shadow, and a bright top rim.
 pub fn glass_shape(painter: &egui::Painter, rect: Rect, radius: u8) {
     let r = CornerRadius::same(radius);
@@ -103,11 +188,32 @@ pub fn glass_shape(painter: &egui::Painter, rect: Rect, radius: u8) {
             offset: [0, 8],
             blur: 28,
             spread: 0,
-            color: Color32::from_black_alpha(70),
+            color: Color32::from_black_alpha(if light() > 0.5 { 34 } else { 70 }),
         }
         .as_shape(rect, r),
     );
-    painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(26, 30, 46, 168));
+    // With a picture behind, each panel shows a blurred copy of exactly what it covers.
+    if let Some(frost) = painter
+        .ctx()
+        .data(|d| d.get_temp::<Frost>(Id::unique("frost")))
+    {
+        let map = |p: Pos2| {
+            pos2(
+                egui::remap(p.x, frost.screen.x_range(), frost.uv.x_range()),
+                egui::remap(p.y, frost.screen.y_range(), frost.uv.y_range()),
+            )
+        };
+        painter.add(
+            epaint::RectShape::filled(rect, r, Color32::WHITE)
+                .with_texture(frost.texture, Rect::from_min_max(map(rect.min), map(rect.max))),
+        );
+    }
+    let panel = lerp(
+        Color32::from_rgb(24, 28, 44),
+        Color32::from_rgb(255, 255, 255),
+        light(),
+    );
+    painter.rect_filled(rect, r, alpha(panel, GLASS.load(Relaxed) as f32 / 100.0));
     painter.rect_filled(rect, r, white(6));
     painter.rect_stroke(rect, r, Stroke::new(1.0, white(22)), StrokeKind::Inside);
     let shine = Rect::from_min_max(
@@ -154,6 +260,7 @@ pub enum Icon {
     Down,
     Close,
     Plus,
+    Moon,
 }
 
 pub fn paint_icon(painter: &egui::Painter, c: Pos2, s: f32, icon: Icon, color: Color32) {
@@ -313,6 +420,17 @@ pub fn paint_icon(painter: &egui::Painter, c: Pos2, s: f32, icon: Icon, color: C
             line(&[(-0.35, -0.35), (0.35, 0.35)]);
             line(&[(0.35, -0.35), (-0.35, 0.35)]);
         }
+        Icon::Moon => {
+            let pts: Vec<(f32, f32)> = (0..=20)
+                .map(|i| {
+                    let a = 0.6 + i as f32 / 20.0 * 4.3;
+                    (a.cos() * 0.52, a.sin() * 0.52)
+                })
+                .collect();
+            let (first, last) = (pts[0], pts[20]);
+            line(&pts);
+            line(&[last, (-0.02, -0.08), (0.06, 0.18), first]);
+        }
         Icon::Plus => {
             line(&[(-0.45, 0.0), (0.45, 0.0)]);
             line(&[(0.0, -0.45), (0.0, 0.45)]);
@@ -341,7 +459,7 @@ pub fn icon_button(
         ui.painter()
             .circle_filled(rect.center(), size / 2.0, white((hover * 26.0) as u8));
     }
-    let color = active.unwrap_or(if response.hovered() { TEXT } else { DIM });
+    let color = active.unwrap_or(if response.hovered() { text() } else { dim() });
     paint_icon(
         ui.painter(),
         rect.center(),
@@ -372,9 +490,9 @@ pub fn slider(ui: &mut Ui, id: Id, width: f32, value: f32, accent: Color32) -> (
     let mut done = track;
     done.set_width(track.width() * shown);
     ui.painter()
-        .rect_filled(done, h / 2.0, if hover > 0.0 { accent } else { TEXT });
+        .rect_filled(done, h / 2.0, if hover > 0.0 { accent } else { text() });
     ui.painter()
-        .circle_filled(pos2(done.right(), rect.center().y), hover * 6.5, TEXT);
+        .circle_filled(pos2(done.right(), rect.center().y), hover * 6.5, text());
     let committed = response.drag_stopped() || response.clicked();
     (
         if committed || response.dragged() {

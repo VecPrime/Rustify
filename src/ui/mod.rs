@@ -1,21 +1,29 @@
 //! Window, screens and event handling.
 mod art;
+mod backdrop;
 #[cfg(feature = "demo")]
 mod demo;
 mod dock;
+mod extras;
+mod library;
+mod motion;
+mod recent;
 mod screens;
+mod search;
+mod settings;
 mod side;
 mod theme;
 mod views;
+mod widgets;
 
-use crate::api::models::{SearchResults, Track};
+use crate::api::models::Track;
 use crate::auth;
 use crate::backend::{Backend, Content, Event, Page};
-use crate::config::Settings;
+use crate::config::{AccentMode, Animation, CloseAction, Settings, Startup};
 use crate::lyrics::Lyrics;
 use crate::platform;
 use crate::player::{
-    self,
+    self, rules,
     state::{Link, PlayerState},
     Cmd,
 };
@@ -31,6 +39,7 @@ use tokio::sync::{mpsc, watch};
 pub enum Drawer {
     Queue,
     Lyrics,
+    NowPlaying,
 }
 
 pub enum Screen {
@@ -64,12 +73,33 @@ pub struct App {
     pub drawer: Option<Drawer>,
     pub drawer_shown: Drawer,
 
-    pub query: String,
-    typed_at: Option<Instant>,
-    pub generation: u64,
-    pub results: Option<SearchResults>,
-    pub searching: bool,
+    pub search: search::Search,
+    pub recents: recent::Recents,
     pub focus_search: bool,
+
+    pub tab: settings::Tab,
+    backdrop: backdrop::Backdrop,
+    pub devices: Option<Vec<String>>,
+    pub cache_size: Option<u64>,
+    pub unsaved: bool,
+    pub reconnect_needed: bool,
+    picker: Option<std::sync::mpsc::Receiver<Picked>>,
+    runtime: tokio::runtime::Handle,
+    /// 0 = dark, 1 = light; eased while switching.
+    light: f32,
+    pub pill_y: f32,
+    pub track_changed: Instant,
+    screen_changed: Instant,
+    start_minimized: bool,
+
+    pub rules: rules::Rules,
+    pub filter: library::Filter,
+    pub lyric_index: HashMap<String, String>,
+    /// Songs still to be looked up for lyric search.
+    pub indexing: Option<usize>,
+    pub blackout: bool,
+    /// Track being trimmed: (uri, rule).
+    pub trimming: Option<(String, rules::Trim)>,
 
     pub textures: art::Textures,
     pub names: HashMap<String, Track>,
@@ -94,6 +124,12 @@ pub struct App {
     quitting: Arc<AtomicBool>,
     _tray: Option<tray_icon::TrayIcon>,
     cjk_loaded: bool,
+}
+
+/// What a file dialog came back with.
+enum Picked {
+    Background(std::path::PathBuf),
+    CacheFolder(std::path::PathBuf),
 }
 
 fn window_handle(cc: &eframe::CreationContext) -> isize {
@@ -145,7 +181,13 @@ impl App {
             let _guard = runtime.enter();
             player::start(settings_rx.clone())
         };
-        let (backend, events) = Backend::new(runtime.clone(), ctx.clone());
+        let (backend, events) = Backend::new(runtime.clone(), ctx.clone(), &settings);
+        apply_sound(&settings);
+        platform::system::register_notifications();
+        // keeps the Run entry pointing at wherever the app lives now
+        if settings.startup != Startup::No {
+            platform::system::set_startup(settings.startup);
+        }
         let hwnd = window_handle(cc);
         let quitting = Arc::new(AtomicBool::new(false));
 
@@ -173,8 +215,12 @@ impl App {
             }
         });
 
-        let accent = Color32::from_rgb(96, 170, 255);
-        theme::apply(&ctx, accent);
+        let accent = Color32::from_rgb(
+            settings.accent[0],
+            settings.accent[1],
+            settings.accent[2],
+        );
+        let light = if settings.light { 1.0 } else { 0.0 };
         load_fonts(&ctx, false);
         backend.check_updates();
 
@@ -190,6 +236,27 @@ impl App {
             cmds: engine.cmds,
             player_rx: engine.state,
             settings_tx,
+            search: Default::default(),
+            recents: recent::Recents::load(),
+            tab: Default::default(),
+            backdrop: Default::default(),
+            devices: None,
+            cache_size: None,
+            unsaved: false,
+            reconnect_needed: false,
+            picker: None,
+            runtime: runtime.clone(),
+            light,
+            pill_y: 0.0,
+            track_changed: Instant::now(),
+            screen_changed: Instant::now(),
+            start_minimized: std::env::args().any(|a| a == "--minimized"),
+            rules: rules::Rules::load(),
+            filter: Default::default(),
+            lyric_index: library::load_lyrics(),
+            indexing: None,
+            blackout: false,
+            trimming: None,
             now: PlayerState::default(),
             client_input: settings.client_id.clone(),
             settings,
@@ -206,11 +273,6 @@ impl App {
             sidebar: Vec::new(),
             drawer: None,
             drawer_shown: Drawer::Queue,
-            query: String::new(),
-            typed_at: None,
-            generation: 0,
-            results: None,
-            searching: false,
             focus_search: false,
             textures: Default::default(),
             names: HashMap::new(),
@@ -233,8 +295,10 @@ impl App {
             _tray: tray,
             cjk_loaded: false,
         };
+        rules::set(app.rules.clone());
         #[cfg(feature = "demo")]
         app.demo();
+        app.apply_settings(&ctx);
         app
     }
 
@@ -250,8 +314,124 @@ impl App {
     }
 
     pub fn save_settings(&mut self) {
+        self.unsaved = false;
         self.settings.save();
         self.settings_tx.send_replace(self.settings.clone());
+        apply_sound(&self.settings);
+    }
+
+    /// Pushes settings that show or sound straight away.
+    pub fn apply_settings(&mut self, ctx: &egui::Context) {
+        apply_sound(&self.settings);
+        motion::set_speed(match self.settings.animation {
+            Animation::Smooth => 1.0,
+            Animation::Quick => 0.55,
+            Animation::Off => 0.0,
+        });
+        self.backdrop.set(
+            ctx,
+            self.settings.background.as_deref(),
+            self.settings.bg_blur,
+        );
+        self.settings.zoom = self.settings.zoom.clamp(0.7, 1.3);
+        if (ctx.zoom_factor() - self.settings.zoom).abs() > 0.01 {
+            ctx.set_zoom_factor(self.settings.zoom);
+        }
+        self.restyle(ctx);
+        ctx.request_repaint();
+    }
+
+    fn restyle(&self, ctx: &egui::Context) {
+        let s = &self.settings;
+        let fallback = if s.light {
+            theme::LIGHT_BASE
+        } else {
+            theme::DARK_BASE
+        };
+        let chosen = s
+            .base
+            .map_or(fallback, |c| Color32::from_rgb(c[0], c[1], c[2]));
+        // while switching, pass through the two defaults so the change is a fade
+        let target = if s.light { 1.0 } else { 0.0 };
+        let base = if (self.light - target).abs() > 0.001 {
+            theme::lerp(theme::DARK_BASE, theme::LIGHT_BASE, self.light)
+        } else {
+            chosen
+        };
+        theme::set_palette(self.light, base, s.glass.clamp(20, 100));
+        theme::apply(ctx, self.accent, 0.22 * motion::speed());
+    }
+
+    fn pick_background(&mut self) {
+        self.pick(|| async {
+            rfd::AsyncFileDialog::new()
+                .add_filter("Pictures and GIFs", &["gif", "png", "jpg", "jpeg", "webp", "bmp"])
+                .pick_file()
+                .await
+                .map(|f| Picked::Background(f.path().to_path_buf()))
+        });
+    }
+
+    fn pick_cache_folder(&mut self) {
+        self.pick(|| async {
+            rfd::AsyncFileDialog::new()
+                .pick_folder()
+                .await
+                .map(|f| Picked::CacheFolder(f.path().to_path_buf()))
+        });
+    }
+
+    /// Runs a file dialog without freezing the window.
+    fn pick<F>(&mut self, dialog: impl FnOnce() -> F)
+    where
+        F: std::future::Future<Output = Option<Picked>> + Send + 'static,
+    {
+        if self.picker.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let future = dialog();
+        self.runtime.spawn(async move {
+            if let Some(p) = future.await {
+                let _ = tx.send(p);
+            }
+        });
+        self.picker = Some(rx);
+    }
+
+    fn take_picks(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| Some(f.path().to_path_buf())));
+        if let Some(path) = dropped {
+            self.use_background(ctx, path);
+        }
+        let Some(rx) = &self.picker else { return };
+        match rx.try_recv() {
+            Ok(Picked::Background(path)) => {
+                self.picker = None;
+                self.use_background(ctx, path);
+            }
+            Ok(Picked::CacheFolder(path)) => {
+                self.picker = None;
+                self.settings.cache_dir = Some(path);
+                self.backend.set_cache_dir(self.settings.cache_path());
+                self.cache_size = None;
+                self.save_settings();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.picker = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+    }
+
+    fn use_background(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        self.settings.background = Some(path);
+        // a background brings its own colours
+        if self.settings.accent_mode == AccentMode::Album {
+            self.settings.accent_mode = AccentMode::Background;
+        }
+        self.save_settings();
+        self.apply_settings(ctx);
     }
 
     pub fn navigate(
@@ -265,6 +445,15 @@ impl App {
         }
         self.page = page.clone();
         self.page_changed = Instant::now();
+        motion::page_changed(ctx);
+        self.filter.clear();
+        self.filter.in_lyrics = false;
+        if page == Page::Search {
+            self.backend.warm();
+        }
+        if page == Page::Settings {
+            self.cache_size = None;
+        }
         self.loading_more = false;
         self.focus_search = page == Page::Search;
         // Keep a handful of pages in memory, no more.
@@ -285,10 +474,6 @@ impl App {
     pub fn reload(&mut self) {
         self.content.remove(&self.page);
         self.backend.open(self.page.clone(), None);
-    }
-
-    pub fn typed(&mut self) {
-        self.typed_at = Some(Instant::now());
     }
 
     pub fn sign_in(&mut self) {
@@ -331,6 +516,9 @@ impl App {
             Event::SignedIn(Ok(())) => {
                 self.busy = false;
                 self.setup_status = None;
+                if matches!(self.screen, Screen::Setup) {
+                    self.screen_changed = Instant::now();
+                }
                 let first = !self.signed_in;
                 self.signed_in = true;
                 self.backend.sidebar();
@@ -355,6 +543,9 @@ impl App {
                 for t in &content.tracks {
                     self.names.insert(t.uri.clone(), t.clone());
                 }
+                if page == self.page {
+                    motion::page_changed(ctx);
+                }
                 self.content.insert(page, content);
             }
             Event::More(page, tracks, next) => {
@@ -365,15 +556,19 @@ impl App {
                 }
             }
             Event::Sidebar(p) => self.sidebar = p,
-            Event::Search(generation, result) => {
-                if generation == self.generation {
-                    self.searching = false;
-                    match result {
-                        Ok(r) => self.results = Some(r),
-                        Err(e) => self.say(e),
+            Event::Search(generation, tracks, result) => match result {
+                Ok(r) => {
+                    let first = self.search.results.tracks.items.is_empty();
+                    if self.search.answer(generation, tracks, Some(r)) && tracks && first {
+                        motion::page_changed(ctx);
                     }
                 }
-            }
+                Err(e) => {
+                    if self.search.answer(generation, tracks, None) {
+                        self.say(e);
+                    }
+                }
+            },
             Event::Lyrics(uri, found) => {
                 if let Some((current, slot)) = &mut self.lyrics {
                     if *current == uri {
@@ -395,6 +590,30 @@ impl App {
                     self.saved.clear();
                 }
                 self.saved.insert(uri, saved);
+            }
+            Event::Shuffled(tracks) => {
+                if tracks.is_empty() {
+                    self.say("Nothing there to shuffle.");
+                } else {
+                    self.say(format!("Shuffled {} songs", tracks.len()));
+                    // already in random order, so the player mustn't reorder it
+                    self.send(Cmd::Shuffle(false));
+                    let start = tracks.first().cloned();
+                    self.send(Cmd::Load {
+                        context: None,
+                        tracks,
+                        start,
+                    });
+                }
+            }
+            Event::Indexed(uri, words, left) => {
+                if !uri.is_empty() {
+                    self.lyric_index.insert(uri, words);
+                }
+                self.indexing = (left > 0).then_some(left);
+                if left % 20 == 0 {
+                    library::save_lyrics(&self.lyric_index);
+                }
             }
             Event::Update(u) => {
                 self.update = Some(u);
@@ -432,15 +651,18 @@ impl App {
         }
         if let Some(track) = self.now.track.clone() {
             if track.uri != self.last_uri {
+                let changed = !self.last_uri.is_empty();
                 self.last_uri = track.uri.clone();
+                self.track_changed = Instant::now();
+                let watching = ctx.input(|i| i.viewport().focused.unwrap_or(true))
+                    && platform::is_visible(self.hwnd);
+                if changed && self.settings.notifications && !watching {
+                    platform::system::notify(&track.title, &track.artists);
+                }
                 self.lyrics = None;
                 self.backend.check_saved(track.uri.clone());
             }
-            if let Some(url) = &track.cover {
-                if let Some(c) = self.textures.accent(&self.backend, url, 256) {
-                    self.accent_target = c;
-                }
-            }
+
             if self.drawer == Some(Drawer::Lyrics) && self.lyrics.is_none() {
                 self.lyrics = Some((track.uri.clone(), None));
                 self.lyric_line = None;
@@ -453,7 +675,23 @@ impl App {
                 );
             }
         }
-        if self.drawer == Some(Drawer::Queue) {
+        let cover_accent = self
+            .now
+            .track
+            .as_ref()
+            .and_then(|t| t.cover.clone())
+            .and_then(|url| self.textures.accent(&self.backend, &url, 256));
+        let own = Color32::from_rgb(
+            self.settings.accent[0],
+            self.settings.accent[1],
+            self.settings.accent[2],
+        );
+        self.accent_target = match self.settings.accent_mode {
+            AccentMode::Custom => own,
+            AccentMode::Background => self.backdrop.accent().unwrap_or(own),
+            AccentMode::Album => cover_accent.unwrap_or(own),
+        };
+        if matches!(self.drawer, Some(Drawer::Queue | Drawer::NowPlaying)) {
             let missing: Vec<String> = self
                 .now
                 .upcoming
@@ -485,31 +723,16 @@ impl App {
             }
         }
 
-        // Debounced search: wait for a pause in typing.
-        if let Some(at) = self.typed_at {
-            let wait = Duration::from_millis(350);
-            if at.elapsed() >= wait {
-                self.typed_at = None;
-                self.generation += 1;
-                let q = self.query.trim().to_string();
-                if q.is_empty() {
-                    self.results = None;
-                    self.searching = false;
-                } else {
-                    self.searching = true;
-                    self.backend.search(self.generation, q);
-                }
-            } else {
-                ctx.request_repaint_after(wait - at.elapsed());
-            }
+        if let Some((generation, q)) = self.search.due(ctx) {
+            self.backend.search(generation, q);
         }
-
-        if self.accent != self.accent_target {
+        let target = if self.settings.light { 1.0 } else { 0.0 };
+        if self.accent != self.accent_target || self.light != target {
             let dt = ctx.input(|i| i.stable_dt).min(0.05);
-            let t = if self.settings.reduce_motion {
+            let t = if motion::speed() == 0.0 {
                 1.0
             } else {
-                dt * 4.0
+                (dt * 3.5 / motion::speed()).min(1.0)
             };
             let step = |a: u8, b: u8| {
                 let d = (b as f32 - a as f32) * t;
@@ -526,7 +749,12 @@ impl App {
                 step(self.accent.g(), self.accent_target.g()),
                 step(self.accent.b(), self.accent_target.b()),
             );
-            theme::apply(ctx, self.accent);
+            self.light = if (target - self.light).abs() < 0.01 {
+                target
+            } else {
+                self.light + (target - self.light) * t
+            };
+            self.restyle(ctx);
             ctx.request_repaint();
         }
     }
@@ -535,37 +763,41 @@ impl App {
         let gap = 12.0;
         let dock_h = 104.0;
         let inner = full.shrink(gap);
+        // on first arrival the panels glide in from their edges
+        let enter = motion::progress(self.screen_changed.elapsed().as_secs_f32(), 0.8);
+        if enter < 1.0 {
+            ui.ctx().request_repaint();
+            ui.multiply_opacity(enter);
+        }
+        let away = 1.0 - enter;
         let dock = Rect::from_min_max(pos2(inner.left(), inner.bottom() - dock_h), inner.max);
         let body = Rect::from_min_max(inner.min, pos2(inner.right(), dock.top() - gap));
 
         let nav = Rect::from_min_size(body.min, vec2(212.0, body.height()));
-        theme::glass(ui, nav, 12, |ui| self.navigation(ui));
+        theme::glass(ui, nav.translate(vec2(-60.0 * away, 0.0)), 12, |ui| {
+            self.navigation(ui)
+        });
 
         if let Some(d) = self.drawer {
             self.drawer_shown = d;
         }
-        let time = if self.settings.reduce_motion {
-            0.0
-        } else {
-            0.22
-        };
-        let open = ui.ctx().animate_bool_with_time(
+        let open = motion::toggle(
+            ui.ctx(),
             egui::Id::unique("drawer"),
             self.drawer.is_some(),
-            time,
+            0.42,
         );
-        let open = egui::emath::easing::cubic_out(open);
         let drawer_w = (body.width() * 0.3).clamp(270.0, 360.0);
         let main = Rect::from_min_max(
             pos2(nav.right() + gap, body.top()),
             pos2(body.right() - (drawer_w + gap) * open, body.bottom()),
         );
-        theme::glass(ui, main, 18, |ui| {
+        theme::glass(ui, main.translate(vec2(0.0, 36.0 * away)), 18, |ui| {
             let age = self.page_changed.elapsed().as_secs_f32();
-            if age < 0.25 && !self.settings.reduce_motion {
-                let t = egui::emath::easing::cubic_out(age / 0.25);
+            let t = motion::progress(age, 0.45);
+            if t < 1.0 {
                 ui.multiply_opacity(t);
-                ui.add_space((1.0 - t) * 18.0);
+                ui.add_space((1.0 - t) * 20.0);
                 ui.ctx().request_repaint();
             }
             self.banner(ui);
@@ -578,25 +810,51 @@ impl App {
             );
             theme::glass(ui, side, 14, |ui| self.drawer_view(ui));
         }
-        theme::glass(ui, dock, 14, |ui| self.dock(ui));
+        theme::glass(ui, dock.translate(vec2(0.0, 50.0 * away)), 14, |ui| {
+            self.dock(ui)
+        });
     }
+}
+
+fn apply_sound(s: &Settings) {
+    player::sink::set_sound(player::sink::Sound {
+        eq_on: s.eq_on,
+        eq: s.eq,
+        mono: s.mono,
+        crossfade: s.crossfade,
+    });
 }
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BASE.to_normalized_gamma_f32()
+        theme::base().to_normalized_gamma_f32()
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.settings.close_to_tray
-            && self._tray.is_some()
-            && self.hwnd != 0
-            && !self.quitting.load(Relaxed)
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            platform::hide(self.hwnd);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting.load(Relaxed) {
+            match self.settings.close_action {
+                CloseAction::Tray if self._tray.is_some() && self.hwnd != 0 => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    platform::hide(self.hwnd);
+                }
+                CloseAction::Minimize | CloseAction::Tray => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                CloseAction::Quit => {}
+            }
         }
+        if std::mem::take(&mut self.start_minimized) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        // Ctrl +/- changes the zoom directly; remember it.
+        let zoom = ctx.zoom_factor();
+        if (zoom - self.settings.zoom).abs() > 0.01 {
+            self.settings.zoom = zoom.clamp(0.7, 1.3);
+            ctx.set_zoom_factor(self.settings.zoom);
+            self.save_settings();
+        }
+        self.take_picks(ctx);
         self.sync(ctx);
     }
 
@@ -604,6 +862,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
         theme::background(ui, full, self.accent);
+        if let Some(e) = self.backdrop.paint(ui, full, self.settings.bg_dim) {
+            self.say(e);
+        }
         match self.screen {
             Screen::Splash => {
                 let age = self.started.elapsed();
@@ -617,12 +878,15 @@ impl eframe::App for App {
                         Screen::Setup
                     };
                     self.page_changed = Instant::now();
+                    self.screen_changed = Instant::now();
+                    motion::page_changed(&ctx);
                 }
                 ctx.request_repaint();
             }
             Screen::Setup => self.setup(ui, full),
             Screen::Main => self.main_screen(ui, full),
         }
+        self.extras(ui, full);
         self.overlays(ui, full);
 
         // Only tick while something on screen is actually moving.

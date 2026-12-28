@@ -1,10 +1,12 @@
 //! Playback engine: a librespot Connect device, driven through a bounded channel.
+pub mod dsp;
+pub mod rules;
 pub mod sink;
 pub mod state;
 
 use crate::api::backoff;
 use crate::auth;
-use crate::config::{Settings, APP_NAME};
+use crate::config::{Loudness, Settings, APP_NAME};
 use librespot_connect::{
     ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack,
     QueueSnapshot, Spirc,
@@ -38,6 +40,7 @@ pub enum Cmd {
         shown: Vec<String>,
         order: Vec<usize>,
     },
+    Sleep(Option<Sleep>),
     /// Rebuild the connection (bitrate or account change).
     Restart,
 }
@@ -260,6 +263,8 @@ async fn session(
     let session = Session::new(
         SessionConfig {
             device_id: device_id.to_string(),
+            autoplay: Some(settings.autoplay),
+            proxy: settings.proxy().and_then(|p| p.parse().ok()),
             ..Default::default()
         },
         None,
@@ -270,18 +275,26 @@ async fn session(
             320 => Bitrate::Bitrate320,
             _ => Bitrate::Bitrate160,
         },
-        gapless: true,
+        // crossfade needs the next track ready before this one ends
+        gapless: settings.gapless || settings.crossfade > 0,
         normalisation: settings.normalisation,
+        normalisation_pregain_db: match settings.loudness {
+            Loudness::Quiet => -6.0,
+            Loudness::Normal => 0.0,
+            Loudness::Loud => 3.0,
+        },
         position_update_interval: None,
         ..Default::default()
     };
     let mixer_builder = mixer::find(None).ok_or_else(|| anyhow::anyhow!("no mixer"))?;
     let mixer = mixer_builder(MixerConfig::default())?;
+    let device = settings.output_device.clone();
+    let volume_getter = mixer.get_soft_volume();
     let player = Player::new(
         player_config,
         session.clone(),
-        mixer.get_soft_volume(),
-        sink::build,
+        Box::new(sink::Unity),
+        move || sink::build(device, volume_getter),
     );
     let mut events = player.get_player_event_channel();
 
@@ -312,6 +325,10 @@ async fn session(
     let settle = tokio::time::sleep(Duration::from_secs(2));
     let mut settle = std::pin::pin!(settle);
     let mut resumed = false;
+    let mut watch_rules = tokio::time::interval(Duration::from_millis(400));
+    watch_rules.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // the track whose rules have already been acted on
+    let mut ruled = Ruled::default();
 
     let ended = loop {
         tokio::select! {
@@ -342,9 +359,18 @@ async fn session(
             },
             _ = checks.tick() => {
                 if session.is_invalid() { break Ended::Lost; }
+                if !settings.explicit && !session.filter_explicit_content() {
+                    session.set_user_attribute("filter-explicit-content", "1");
+                    player.emit_filter_explicit_content_changed_event(true);
+                }
                 if session.get_user_attribute("type").is_some_and(|t| t != "premium") {
                     let _ = spirc.shutdown();
                     anyhow::bail!("Spotify Premium is required");
+                }
+            },
+            _ = watch_rules.tick() => {
+                if let Err(e) = enforce(&spirc, state, &mut ruled) {
+                    log::warn!("could not apply a rule: {e}");
                 }
             },
             _ = &mut settle, if !resumed => {
@@ -364,6 +390,75 @@ async fn session(
     player.stop();
     session.shutdown();
     Ok(ended)
+}
+
+#[derive(Default)]
+struct Ruled {
+    uri: String,
+    started: bool,
+    ended: bool,
+}
+
+/// Skips blocked tracks, honours trims and runs the sleep timer.
+fn enforce(
+    spirc: &Spirc,
+    state: &watch::Sender<PlayerState>,
+    done: &mut Ruled,
+) -> Result<(), librespot_core::Error> {
+    let (uri, artists, duration, position, playing, sleep) = {
+        let s = state.borrow();
+        let Some(t) = &s.track else {
+            return Ok(());
+        };
+        (
+            t.uri.clone(),
+            t.artists.clone(),
+            t.duration_ms,
+            s.position(),
+            s.playing,
+            s.sleep,
+        )
+    };
+    if done.uri != uri {
+        let finished_one = !done.uri.is_empty();
+        *done = Ruled {
+            uri: uri.clone(),
+            ..Default::default()
+        };
+        if sleep == Some(Sleep::EndOfTrack) && finished_one {
+            spirc.pause()?;
+            state.send_modify(|s| s.sleep = None);
+            return Ok(());
+        }
+    }
+    if !playing {
+        return Ok(());
+    }
+    if matches!(sleep, Some(Sleep::At(at)) if at <= std::time::Instant::now()) {
+        spirc.pause()?;
+        state.send_modify(|s| s.sleep = None);
+        return Ok(());
+    }
+    if rules::with(|r| r.blocks(&uri, &artists)) {
+        if !done.ended {
+            done.ended = true;
+            spirc.next()?;
+        }
+        return Ok(());
+    }
+    let start = rules::with(|r| r.start_of(&uri));
+    if !done.started {
+        done.started = true;
+        if position < start && start < duration {
+            spirc.set_position_ms(start)?;
+            state.send_modify(|s| s.anchor(start, true));
+        }
+    }
+    if !done.ended && rules::with(|r| r.end_of(&uri, duration)).is_some_and(|end| position >= end) {
+        done.ended = true;
+        spirc.next()?;
+    }
+    Ok(())
 }
 
 fn apply(
@@ -411,9 +506,15 @@ fn apply(
         }
         Cmd::Enqueue(uri) => spirc.add_to_queue(uri)?,
         Cmd::Reorder { shown, order } => spirc.set_upcoming(shown, order)?,
+        Cmd::Sleep(sleep) => state.send_modify(|s| s.sleep = sleep),
         Cmd::Restart => {}
     }
     Ok(())
+}
+
+/// The decoder runs ahead of the speakers by whatever the crossfade is holding.
+fn heard(decoded_ms: u32) -> u32 {
+    decoded_ms.saturating_sub(sink::STATS.delay_ms.load(std::sync::atomic::Ordering::Relaxed) as u32)
 }
 
 fn on_event(event: PlayerEvent, state: &watch::Sender<PlayerState>) {
@@ -457,10 +558,10 @@ fn on_event(event: PlayerEvent, state: &watch::Sender<PlayerState>) {
             s.loading = true;
         }),
         PlayerEvent::Playing { position_ms, .. } => {
-            state.send_modify(|s| s.anchor(position_ms, true))
+            state.send_modify(|s| s.anchor(heard(position_ms), true))
         }
         PlayerEvent::Paused { position_ms, .. } => {
-            state.send_modify(|s| s.anchor(position_ms, false))
+            state.send_modify(|s| s.anchor(heard(position_ms), false))
         }
         PlayerEvent::Seeked { position_ms, .. }
         | PlayerEvent::PositionCorrection { position_ms, .. } => state.send_modify(|s| {

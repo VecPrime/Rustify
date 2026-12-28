@@ -2,9 +2,10 @@
 use super::theme::{self, Icon};
 use super::App;
 use crate::auth::WEB_REDIRECT;
-use crate::config::{APP_NAME, VERSION};
+use crate::config::APP_NAME;
 use crate::platform;
 use crate::player::{sink::STATS, state::Link, Cmd};
+use super::motion;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Shape, Stroke, Ui};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -30,7 +31,7 @@ impl App {
             painter.rect_filled(
                 Rect::from_center_size(pos2(x, c.y), vec2(8.0, h)),
                 4.0,
-                theme::TEXT,
+                theme::text(),
             );
         }
         let fade = (t * 2.0).min(1.0);
@@ -39,7 +40,7 @@ impl App {
             Align2::CENTER_CENTER,
             APP_NAME,
             FontId::proportional(30.0),
-            theme::TEXT.gamma_multiply(fade),
+            theme::text().gamma_multiply(fade),
         );
         let status = if self.busy {
             "Reconnecting to Spotify…"
@@ -51,7 +52,7 @@ impl App {
             Align2::CENTER_CENTER,
             status,
             FontId::proportional(14.0),
-            theme::DIM.gamma_multiply(fade),
+            theme::dim().gamma_multiply(fade),
         );
     }
 
@@ -63,7 +64,7 @@ impl App {
         theme::glass(ui, card, 28, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.label(RichText::new(format!("Welcome to {APP_NAME}")).size(28.0).strong());
-                ui.label(RichText::new("One-time setup. Spotify Premium is required.").color(theme::DIM));
+                ui.label(RichText::new("One-time setup. Spotify Premium is required.").color(theme::dim()));
                 ui.add_space(8.0);
                 ui.label("1.  Create a free app in the Spotify Developer Dashboard.");
                 if ui.button("Open the dashboard").clicked() {
@@ -100,7 +101,7 @@ impl App {
                         ui.label(self.setup_status.as_deref().unwrap_or("Signing in…"));
                     });
                 } else {
-                    let button = egui::Button::new(RichText::new("Sign in with Spotify").size(16.0).strong().color(Color32::BLACK))
+                    let button = egui::Button::new(RichText::new("Sign in with Spotify").size(16.0).strong().color(theme::on(self.accent)))
                         .fill(self.accent)
                         .min_size(vec2(220.0, 42.0));
                     if ui.add(button).clicked() || entered {
@@ -112,7 +113,7 @@ impl App {
                     ui.label(RichText::new(e).color(Color32::from_rgb(255, 150, 140)));
                 }
                 ui.add_space(10.0);
-                ui.label(RichText::new("Your browser opens twice: once for your library, once for playback. Nothing but refresh tokens is stored, in Windows Credential Manager.").small().color(theme::DIM));
+                ui.label(RichText::new("Your browser opens twice: once for your library, once for playback. Nothing but refresh tokens is stored, in Windows Credential Manager.").small().color(theme::dim()));
             });
         });
     }
@@ -121,7 +122,7 @@ impl App {
         let (text, color, retry) = match self.now.link {
             Link::NeedsPremium => ("Spotify Premium is required for native streaming. You can still browse your library.", Color32::from_rgb(255, 190, 90), true),
             Link::Reconnecting => ("Connection lost. Reconnecting…", Color32::from_rgb(255, 150, 140), false),
-            Link::Connecting => ("Connecting to Spotify…", theme::DIM, false),
+            Link::Connecting => ("Connecting to Spotify…", theme::dim(), false),
             _ => return,
         };
         egui::Frame::new()
@@ -139,53 +140,6 @@ impl App {
             });
     }
 
-    pub(super) fn settings_view(&mut self, ui: &mut Ui) {
-        let mut changed = false;
-        let mut restart = false;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.label(RichText::new("Audio").strong());
-            ui.horizontal(|ui| {
-                ui.label("Quality");
-                for rate in [96u16, 160, 320] {
-                    if ui.selectable_label(self.settings.bitrate == rate, format!("{rate} kbps")).clicked() && self.settings.bitrate != rate {
-                        self.settings.bitrate = rate;
-                        restart = true;
-                    }
-                }
-            });
-            restart |= ui.checkbox(&mut self.settings.normalisation, "Normalise volume between tracks").changed();
-            ui.label(RichText::new("Changing audio settings reconnects the player.").small().color(theme::DIM));
-            ui.add_space(12.0);
-            ui.label(RichText::new("App").strong());
-            changed |= ui.checkbox(&mut self.settings.close_to_tray, "Closing the window keeps playing in the tray").changed();
-            changed |= ui.checkbox(&mut self.settings.reduce_motion, "Reduce motion").changed();
-            changed |= ui.checkbox(&mut self.settings.discord, "Show what I'm playing on Discord").changed();
-            if self.settings.discord {
-                ui.horizontal(|ui| {
-                    ui.label("Discord application ID");
-                    changed |= ui.text_edit_singleline(&mut self.settings.discord_app_id).changed();
-                });
-                ui.label(RichText::new("Create one free at discord.com/developers. Its name is what Discord shows.").small().color(theme::DIM));
-            }
-            changed |= ui.checkbox(&mut self.settings.debug_badge, "Show debug badge (memory and audio buffer)").changed();
-            ui.add_space(12.0);
-            ui.label(RichText::new("Account and updates").strong());
-            ui.label(format!("Version {VERSION}. Updates are checked at start and every 4 hours."));
-            if self.update.is_some() && ui.button("Show the available update").clicked() {
-                self.update_later = false;
-            }
-            if ui.button("Sign out").clicked() {
-                self.sign_out();
-            }
-        });
-        if restart {
-            self.save_settings();
-            self.send(Cmd::Restart);
-        } else if changed {
-            self.save_settings();
-        }
-    }
-
     pub(super) fn overlays(&mut self, ui: &mut Ui, full: Rect) {
         let ctx = ui.ctx().clone();
         if self.settings.debug_badge {
@@ -199,27 +153,30 @@ impl App {
                 "audio: idle".to_string()
             };
             let text = format!(
-                "RAM {:.0} MB  |  {buffer}",
-                platform::memory() as f64 / 1_048_576.0
+                "RAM {:.0} MB  |  {buffer}{}",
+                platform::memory() as f64 / 1_048_576.0,
+                self.search
+                    .last_ms
+                    .map_or(String::new(), |ms| format!("  |  search {ms} ms"))
             );
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::unique("debug"),
             ));
-            let galley = painter.layout_no_wrap(text, FontId::monospace(11.0), theme::TEXT);
+            let galley = painter.layout_no_wrap(text, FontId::monospace(11.0), theme::text());
             let rect = Rect::from_min_size(
                 pos2(full.right() - galley.size().x - 28.0, 6.0),
                 galley.size() + vec2(16.0, 6.0),
             );
             painter.rect_filled(rect, 8.0, Color32::from_black_alpha(180));
-            painter.galley(rect.min + vec2(8.0, 3.0), galley, theme::TEXT);
+            painter.galley(rect.min + vec2(8.0, 3.0), galley, theme::text());
             ctx.request_repaint_after(Duration::from_secs(2));
         }
 
         if let Some((text, at)) = self.toast.clone() {
             let age = at.elapsed().as_secs_f32();
             if age < 5.0 {
-                let show = (age * 6.0).min(1.0) * ((5.0 - age) * 3.0).min(1.0);
+                let show = motion::progress(age, 0.4) * ((5.0 - age) * 2.0).min(1.0);
                 egui::Area::new(egui::Id::unique("toast"))
                     .order(egui::Order::Foreground)
                     .anchor(
@@ -236,7 +193,7 @@ impl App {
                                 ui.label(text);
                             });
                     });
-                let still = age > 0.2 && age < 4.6;
+                let still = age > 0.45 && age < 4.4;
                 ctx.request_repaint_after(Duration::from_millis(if still { 400 } else { 16 }));
             } else {
                 self.toast = None;
@@ -259,7 +216,7 @@ impl App {
                 egui::ScrollArea::vertical()
                     .max_height(140.0)
                     .show(ui, |ui| {
-                        ui.label(RichText::new(&update.notes).color(theme::DIM));
+                        ui.label(RichText::new(&update.notes).color(theme::dim()));
                     });
                 ui.horizontal(|ui| {
                     if self.installing {
@@ -310,7 +267,7 @@ pub fn empty(ui: &mut Ui, icon: Icon, text: &str) {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
         ui.painter()
             .add(Shape::circle_filled(rect.center(), 28.0, theme::white(12)));
-        theme::paint_icon(ui.painter(), rect.center(), 22.0, icon, theme::DIM);
-        ui.label(RichText::new(text).color(theme::DIM));
+        theme::paint_icon(ui.painter(), rect.center(), 22.0, icon, theme::dim());
+        ui.label(RichText::new(text).color(theme::dim()));
     });
 }

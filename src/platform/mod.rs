@@ -1,6 +1,7 @@
 //! Windows integration: window show/hide, memory use, single instance.
 pub mod discord;
 pub mod media;
+pub mod system;
 pub mod tray;
 
 #[cfg(windows)]
@@ -56,7 +57,7 @@ mod imp {
             let handle = CreateMutexW(
                 std::ptr::null(),
                 0,
-                wide("Local\\GlasswaveSingleInstance").as_ptr(),
+                wide("Local\\RustifySingleInstance").as_ptr(),
             );
             if !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
                 let other = FindWindowW(std::ptr::null(), wide(crate::config::APP_NAME).as_ptr());

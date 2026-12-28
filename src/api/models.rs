@@ -46,6 +46,9 @@ pub struct Album {
     pub images: Vec<Image>,
     pub artists: Vec<ArtistRef>,
     pub release_date: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub album_type: String,
+    pub total_tracks: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -103,7 +106,7 @@ pub struct Playlist {
     pub owner: Owner,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Page<T> {
     /// Spotify returns `null` entries for unavailable items.
@@ -145,7 +148,7 @@ pub struct PlaylistEntry {
     pub item: Option<Track>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct SearchResults {
     pub tracks: Page<Track>,

@@ -48,6 +48,28 @@ impl Record {
     }
 }
 
+impl Lyrics {
+    /// Words only, lowercased, for searching.
+    pub fn searchable(&self) -> String {
+        let lines: Vec<&str> = match self {
+            Lyrics::Synced(l) => l.iter().map(|l| l.text.as_str()).collect(),
+            Lyrics::Plain(l) => l.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        };
+        normalise(&lines.join(" "))
+    }
+}
+
+/// Lowercase with punctuation and extra spaces removed.
+pub fn normalise(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn parse_lrc(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     for raw in text.lines() {

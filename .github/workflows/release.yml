@@ -26,28 +26,28 @@ jobs:
       - name: Installer
         shell: pwsh
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq glasswave | ForEach-Object version
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq rustify | ForEach-Object version
           "VERSION=$version" >> $env:GITHUB_ENV
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=$version "/DEXE=$PWD\target\release\glasswave.exe" installer\glasswave.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=$version "/DEXE=$PWD\target\release\rustify.exe" installer\rustify.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
       - uses: actions/upload-artifact@v4
         with:
-          name: Glasswave-installer
-          path: dist/Glasswave-setup.exe
+          name: Rustify-installer
+          path: dist/Rustify-setup.exe
       - name: Sign and publish
         if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNING_KEY: ${{ secrets.GLASSWAVE_SIGNING_KEY }}
+          SIGNING_KEY: ${{ secrets.RUSTIFY_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          test -n "$SIGNING_KEY" || { echo "::error::Add the GLASSWAVE_SIGNING_KEY secret first"; exit 1; }
+          test -n "$SIGNING_KEY" || { echo "::error::Add the RUSTIFY_SIGNING_KEY secret first"; exit 1; }
           cargo install rsign2 --locked
           printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key"
-          rsign sign -W -s "$RUNNER_TEMP/key" -t "v$VERSION" -x dist/Glasswave-setup.exe.minisig dist/Glasswave-setup.exe
+          rsign sign -W -s "$RUNNER_TEMP/key" -t "v$VERSION" -x dist/Rustify-setup.exe.minisig dist/Rustify-setup.exe
           rm "$RUNNER_TEMP/key"
-          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Glasswave $VERSION" --generate-notes
-          gh release upload "v$VERSION" dist/Glasswave-setup.exe dist/Glasswave-setup.exe.minisig --clobber
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Rustify $VERSION" --generate-notes
+          gh release upload "v$VERSION" dist/Rustify-setup.exe dist/Rustify-setup.exe.minisig --clobber
