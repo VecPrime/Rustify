@@ -294,7 +294,10 @@ impl App {
     pub fn sign_in(&mut self) {
         let id = self.client_input.trim().to_string();
         if !crate::config::valid_client_id(&id) {
-            self.setup_error = Some("A Client ID is 32 letters and numbers. Copy it from your app's Basic Information page.".into());
+            self.setup_error = Some(format!(
+                "A Client ID is 32 letters and numbers, but this has {} characters. Copy it from your app's Basic Information page.",
+                id.chars().count()
+            ));
             return;
         }
         self.settings.client_id = id.clone();

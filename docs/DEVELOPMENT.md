@@ -14,7 +14,7 @@ cargo test
 The installer needs [NSIS](https://nsis.sourceforge.io):
 
 ```powershell
-makensis /DVERSION=1.0.0 /DEXE=%CD%\target\release\glasswave.exe installer\glasswave.nsi
+makensis /DVERSION=1.0.1 /DEXE=%CD%\target\release\glasswave.exe installer\glasswave.nsi
 ```
 
 The release profile uses `opt-level = 3`, `lto = true` and `strip = true`.

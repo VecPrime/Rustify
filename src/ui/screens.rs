@@ -81,7 +81,18 @@ impl App {
                     .hint_text("32-character Client ID")
                     .desired_width(f32::INFINITY)
                     .margin(vec2(12.0, 9.0));
-                let entered = ui.add_enabled(!self.busy, edit).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let field = ui.add_enabled(!self.busy, edit);
+                field.context_menu(|ui| {
+                    if ui.button("Paste").clicked() {
+                        field.request_focus();
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        ui.close();
+                    }
+                });
+                if field.changed() {
+                    self.setup_error = None;
+                }
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(8.0);
                 if self.busy {
                     ui.horizontal(|ui| {
