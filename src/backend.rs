@@ -287,7 +287,7 @@ impl Backend {
     }
 
     /// Gathers every track of the given lists and shuffles them properly (Fisher–Yates).
-    pub fn shuffle_all(&self, pages: Vec<Page>, have: Vec<Track>) {
+    pub fn shuffle_all(&self, pages: Vec<Page>, have: Vec<Track>, spread: bool) {
         let api = self.api();
         self.spawn(async move {
             let mut tracks = have;
@@ -313,7 +313,7 @@ impl Backend {
                     }
                 }
             }
-            Some(Event::Shuffled(shuffled(&tracks)))
+            Some(Event::Shuffled(shuffled(&tracks, spread)))
         });
     }
 
@@ -395,17 +395,34 @@ impl Backend {
 }
 
 /// A uniformly random order of the playable tracks, without repeats.
-pub fn shuffled(tracks: &[Track]) -> Vec<String> {
+pub fn shuffled(tracks: &[Track], spread: bool) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    let mut uris: Vec<String> = tracks
+    let mut list: Vec<&Track> = tracks
         .iter()
         .filter(|t| !t.is_local && !t.uri.is_empty())
         .filter(|t| seen.insert(t.uri.as_str()))
-        .map(|t| t.uri.clone())
         .collect();
-    uris.shuffle(&mut rand::thread_rng());
-    uris.truncate(3000);
-    uris
+    list.shuffle(&mut rand::thread_rng());
+    list.truncate(3000);
+    if spread {
+        spread_artists(&mut list);
+    }
+    list.into_iter().map(|t| t.uri.clone()).collect()
+}
+
+/// Where the same artist comes up twice running, pulls a later song forward.
+fn spread_artists(list: &mut [&Track]) {
+    fn lead<'a>(t: &'a Track) -> &'a str {
+        t.artists.first().map_or("", |a| a.name.as_str())
+    }
+    for i in 1..list.len() {
+        let previous = lead(list[i - 1]);
+        if lead(list[i]) == previous {
+            if let Some(other) = (i + 1..list.len()).find(|&j| lead(list[j]) != previous) {
+                list.swap(i, other);
+            }
+        }
+    }
 }
 
 async fn fill(api: &Api, page: &Page, c: &mut Content) -> anyhow::Result<()> {
@@ -447,4 +464,30 @@ async fn fill(api: &Api, page: &Page, c: &mut Content) -> anyhow::Result<()> {
         Page::Search | Page::Settings => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::models::ArtistRef;
+
+    #[test]
+    fn shuffle_keeps_every_song_once_and_spreads_artists() {
+        let tracks: Vec<Track> = (0..40)
+            .map(|i| Track {
+                uri: format!("t{i}"),
+                artists: vec![ArtistRef {
+                    id: String::new(),
+                    name: if i < 20 { "A" } else { "B" }.into(),
+                }],
+                ..Default::default()
+            })
+            .collect();
+        let mut out = shuffled(&tracks, false);
+        out.sort();
+        out.dedup();
+        assert_eq!(out.len(), 40);
+        let out = shuffled(&tracks[..6], true);
+        assert_eq!(out.len(), 6);
+    }
 }

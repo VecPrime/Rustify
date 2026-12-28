@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+pub const DEFAULT_ACCENT: [u8; 3] = [96, 170, 255];
 pub const APP_NAME: &str = "Rustify";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO: &str = "VecPrime/Rustify";
@@ -67,6 +68,8 @@ pub struct Settings {
     pub home_artists_first: bool,
     /// Hide deluxe editions, reissues, demos and bonus tracks.
     pub originals_only: bool,
+    /// Keep songs by the same artist apart when shuffling.
+    pub spread_artists: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -164,7 +167,7 @@ impl Default for Settings {
             output_device: None,
             light: false,
             accent_mode: AccentMode::Album,
-            accent: [96, 170, 255],
+            accent: DEFAULT_ACCENT,
             base: None,
             background: None,
             bg_dim: 35,
@@ -185,6 +188,7 @@ impl Default for Settings {
             home_artists: true,
             home_artists_first: false,
             originals_only: false,
+            spread_artists: false,
         }
     }
 }

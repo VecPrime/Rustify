@@ -31,7 +31,7 @@ impl App {
             painter.rect_filled(
                 Rect::from_center_size(pos2(x, c.y), vec2(8.0, h)),
                 4.0,
-                theme::text(),
+                theme::lerp(self.accent, theme::text(), 0.35),
             );
         }
         let fade = (t * 2.0).min(1.0);

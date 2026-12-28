@@ -8,6 +8,7 @@ use eframe::egui::{
 static LIGHT: AtomicU32 = AtomicU32::new(0);
 static GLASS: AtomicU32 = AtomicU32::new(66);
 static BASE: AtomicU32 = AtomicU32::new(0);
+static ACCENT: AtomicU32 = AtomicU32::new(0);
 
 /// How far between dark (0) and light (1) we are; animated while switching.
 fn light() -> f32 {
@@ -53,6 +54,14 @@ pub fn base() -> Color32 {
     Color32::from(u32_color(BASE.load(Relaxed)))
 }
 
+/// The colour of the glass itself: the window colour, lifted a little and tinted with the accent.
+pub fn panel() -> Color32 {
+    let accent = u32_color(ACCENT.load(Relaxed));
+    let dark = lerp(lerp(base(), Color32::WHITE, 0.055), accent, 0.13);
+    let pale = lerp(lerp(base(), Color32::WHITE, 0.75), accent, 0.09);
+    lerp(dark, pale, light())
+}
+
 fn u32_color(v: u32) -> Color32 {
     let [r, g, b, _] = v.to_le_bytes();
     Color32::from_rgb(r, g, b)
@@ -81,17 +90,14 @@ pub fn on(c: Color32) -> Color32 {
 }
 
 pub fn apply(ctx: &egui::Context, accent: Color32, animation_time: f32) {
+    ACCENT.store(u32::from_le_bytes(accent.to_array()), Relaxed);
     ctx.set_theme(egui::Theme::Dark);
     ctx.global_style_mut(|style| {
         let v = &mut style.visuals;
         v.dark_mode = light() < 0.5;
         v.override_text_color = Some(text());
         v.panel_fill = Color32::TRANSPARENT;
-        v.window_fill = lerp(
-            Color32::from_rgb(22, 26, 38),
-            Color32::from_rgb(246, 248, 253),
-            light(),
-        );
+        v.window_fill = panel();
         v.window_stroke = Stroke::new(1.0, white(30));
         v.extreme_bg_color = white(14);
         v.text_edit_bg_color = Some(white(14));
@@ -162,7 +168,8 @@ pub fn background(ui: &Ui, rect: Rect, accent: Color32) {
         &mut mesh,
         rect.right_top() + vec2(-w * 0.1, rect.height() * 0.45),
         w * 0.42,
-        alpha(Color32::from_rgb(130, 80, 240), 0.20),
+        // a neighbouring hue, so the wash still has some depth
+        alpha(Color32::from_rgb(accent.b(), accent.r(), accent.g()), 0.14),
     );
     blob(
         &mut mesh,
@@ -208,12 +215,7 @@ pub fn glass_shape(painter: &egui::Painter, rect: Rect, radius: u8) {
                 .with_texture(frost.texture, Rect::from_min_max(map(rect.min), map(rect.max))),
         );
     }
-    let panel = lerp(
-        Color32::from_rgb(24, 28, 44),
-        Color32::from_rgb(255, 255, 255),
-        light(),
-    );
-    painter.rect_filled(rect, r, alpha(panel, GLASS.load(Relaxed) as f32 / 100.0));
+    painter.rect_filled(rect, r, alpha(panel(), GLASS.load(Relaxed) as f32 / 100.0));
     painter.rect_filled(rect, r, white(6));
     painter.rect_stroke(rect, r, Stroke::new(1.0, white(22)), StrokeKind::Inside);
     let shine = Rect::from_min_max(

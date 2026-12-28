@@ -28,7 +28,7 @@ fn main() -> anyhow::Result<()> {
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([900.0, 560.0])
             .with_icon(egui::IconData {
-                rgba: platform::icon_rgba(256),
+                rgba: platform::icon_rgba(256, config::DEFAULT_ACCENT, false),
                 width: 256,
                 height: 256,
             }),

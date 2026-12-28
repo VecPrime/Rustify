@@ -33,6 +33,17 @@ fn set_value(key: &str, name: &str, value: Option<&str>) {
     }
 }
 
+/// Opens the Windows page where notifications are allowed or muted.
+pub fn open_notification_settings() {
+    #[cfg(windows)]
+    if let Err(e) = std::process::Command::new("explorer.exe")
+        .arg("ms-settings:notifications")
+        .spawn()
+    {
+        log::warn!("could not open notification settings: {e}");
+    }
+}
+
 pub fn set_startup(mode: Startup) {
     #[cfg(windows)]
     {

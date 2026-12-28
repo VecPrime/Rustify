@@ -44,7 +44,12 @@ impl App {
 
     pub(super) fn navigation(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(RichText::new(crate::config::APP_NAME).size(20.0).strong());
+        ui.horizontal(|ui| {
+            if let Some((_, logo)) = &self.logo {
+                ui.add(egui::Image::new((logo.id(), vec2(26.0, 26.0))));
+            }
+            ui.label(RichText::new(crate::config::APP_NAME).size(20.0).strong());
+        });
         ui.add_space(8.0);
         // reserved first so the sliding highlight sits behind the labels
         let pill = ui.painter().add(egui::Shape::Noop);
@@ -119,7 +124,7 @@ impl App {
         {
             self.say("Gathering your pinned playlists…");
             let pages = pins.iter().map(|p| Page::Playlist(p.id.clone())).collect();
-            self.backend.shuffle_all(pages, Vec::new());
+            self.backend.shuffle_all(pages, Vec::new(), self.settings.spread_artists);
         }
         let (mut open, mut remove, mut up) = (None, None, None);
         egui::ScrollArea::vertical()
@@ -756,10 +761,12 @@ impl App {
                                     .into_iter()
                                     .map(|i| c.tracks[i].clone())
                                     .collect();
-                                self.backend.shuffle_all(Vec::new(), picked);
+                                self.backend.shuffle_all(Vec::new(), picked, self.settings.spread_artists);
                             } else {
                                 self.say("Shuffling the whole list…");
-                                self.backend.shuffle_all(vec![page.clone()], Vec::new());
+                                let spread = self.settings.spread_artists;
+                                self.backend
+                                    .shuffle_all(vec![page.clone()], Vec::new(), spread);
                             }
                         }
                     }

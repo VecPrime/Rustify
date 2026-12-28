@@ -110,6 +110,8 @@ pub struct App {
     last_uri: String,
 
     pub accent: Color32,
+    /// The logo in the current theme colours, with the colours it was drawn for.
+    pub logo: Option<((Color32, bool), egui::TextureHandle)>,
     accent_target: Color32,
     pub toast: Option<(String, Instant)>,
     pub update: Option<Update>,
@@ -122,7 +124,7 @@ pub struct App {
 
     hwnd: isize,
     quitting: Arc<AtomicBool>,
-    _tray: Option<tray_icon::TrayIcon>,
+    tray: Option<tray_icon::TrayIcon>,
     cjk_loaded: bool,
 }
 
@@ -282,6 +284,7 @@ impl App {
             saved: HashMap::new(),
             last_uri: String::new(),
             accent,
+            logo: None,
             accent_target: accent,
             toast: None,
             update: None,
@@ -292,7 +295,7 @@ impl App {
             before_mute: 70,
             hwnd,
             quitting,
-            _tray: tray,
+            tray: tray,
             cjk_loaded: false,
         };
         rules::set(app.rules.clone());
@@ -360,6 +363,30 @@ impl App {
         };
         theme::set_palette(self.light, base, s.glass.clamp(20, 100));
         theme::apply(ctx, self.accent, 0.22 * motion::speed());
+    }
+
+    /// Redraws the sidebar, window and tray logos when the theme colour changes.
+    fn refresh_logo(&mut self, ctx: &egui::Context) {
+        let key = (self.accent_target, self.settings.light);
+        if self.logo.as_ref().is_some_and(|(drawn, _)| *drawn == key) {
+            return;
+        }
+        let (c, light) = key;
+        let accent = [c.r(), c.g(), c.b()];
+        let image = |size: u32| crate::platform::icon_rgba(size, accent, light);
+        let picture = egui::ColorImage::from_rgba_unmultiplied([64, 64], &image(64));
+        let texture = ctx.load_texture("logo", picture, egui::TextureOptions::LINEAR);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(egui::IconData {
+            rgba: image(256),
+            width: 256,
+            height: 256,
+        }))));
+        if let Some(tray) = &self.tray {
+            if let Ok(icon) = crate::platform::tray::icon(accent, light) {
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
+        self.logo = Some((key, texture));
     }
 
     fn pick_background(&mut self) {
@@ -691,6 +718,7 @@ impl App {
             AccentMode::Background => self.backdrop.accent().unwrap_or(own),
             AccentMode::Album => cover_accent.unwrap_or(own),
         };
+        self.refresh_logo(ctx);
         if matches!(self.drawer, Some(Drawer::Queue | Drawer::NowPlaying)) {
             let missing: Vec<String> = self
                 .now
@@ -833,7 +861,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting.load(Relaxed) {
             match self.settings.close_action {
-                CloseAction::Tray if self._tray.is_some() && self.hwnd != 0 => {
+                CloseAction::Tray if self.tray.is_some() && self.hwnd != 0 => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     platform::hide(self.hwnd);
                 }

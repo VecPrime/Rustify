@@ -44,12 +44,29 @@ const LIGHT_BASES: [[u8; 3]; 6] = [
     [234, 232, 252],
 ];
 
-const EQ_PRESETS: [(&str, [f32; 6]); 5] = [
-    ("Flat", [0.0; 6]),
-    ("Bass boost", [7.0, 5.0, 2.0, 0.0, 0.0, 0.0]),
-    ("Vocal", [-2.0, -1.0, 2.0, 4.0, 3.0, 0.0]),
-    ("Bright", [0.0, 0.0, 0.0, 1.0, 4.0, 6.0]),
+const EQ_PRESETS: [(&str, [f32; 6]); 22] = [
+    ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Acoustic", [4.0, 3.0, 1.0, 1.0, 2.0, 2.0]),
+    ("Bass booster", [7.0, 5.0, 2.0, 0.0, 0.0, 0.0]),
+    ("Bass reducer", [-7.0, -5.0, -2.0, 0.0, 0.0, 0.0]),
+    ("Classical", [4.0, 2.0, 0.0, 0.0, 2.0, 3.0]),
+    ("Dance", [5.0, 6.0, 1.0, 0.0, 3.0, 2.0]),
+    ("Deep", [5.0, 3.0, 1.0, 0.0, -2.0, -4.0]),
+    ("Electronic", [5.0, 3.0, -1.0, 1.0, 2.0, 5.0]),
+    ("HipHop", [6.0, 4.0, 0.0, -1.0, 1.0, 3.0]),
+    ("Jazz", [3.0, 2.0, 0.0, -1.0, 1.0, 3.0]),
+    ("Latin", [4.0, 2.0, -1.0, -1.0, 1.0, 5.0]),
     ("Loudness", [5.0, 3.0, 0.0, 0.0, 2.0, 5.0]),
+    ("Lounge", [-3.0, -1.0, 2.0, 2.0, 0.0, 1.0]),
+    ("Piano", [2.0, 1.0, 0.0, 3.0, 2.0, 3.0]),
+    ("Pop", [-1.0, 1.0, 4.0, 4.0, 2.0, -1.0]),
+    ("RnB", [4.0, 6.0, 2.0, -2.0, 2.0, 3.0]),
+    ("Rock", [5.0, 3.0, -1.0, 0.0, 2.0, 4.0]),
+    ("Small speakers", [6.0, 5.0, 3.0, 0.0, -2.0, -3.0]),
+    ("Spoken word", [-4.0, -1.0, 1.0, 4.0, 4.0, -1.0]),
+    ("Treble booster", [0.0, 0.0, 0.0, 1.0, 4.0, 7.0]),
+    ("Treble reducer", [0.0, 0.0, 0.0, -1.0, -4.0, -7.0]),
+    ("Vocal booster", [-2.0, -1.0, 2.0, 5.0, 3.0, 0.0]),
 ];
 
 /// What a change needs beyond saving.
@@ -239,16 +256,7 @@ impl App {
                     accent,
                 );
             });
-            widgets::row(ui, "Zoom", "Also Ctrl + and Ctrl −", |ui| {
-                let mut percent = (self.settings.zoom * 10.0).round() as u8 * 10;
-                let options = [70, 80, 90, 100, 110, 120, 130].map(|p| (p, format!("{p}")));
-                let options: Vec<(u8, &str)> =
-                    options.iter().map(|(p, l)| (*p, l.as_str())).collect();
-                if widgets::segmented(ui, "zoom", &options, &mut percent, accent) {
-                    self.settings.zoom = f32::from(percent) / 100.0;
-                    fx.save = true;
-                }
-            });
+            fx.save |= zoom_picker(ui, &mut self.settings.zoom, accent);
             fx.save |= widgets::switch_row(
                 ui,
                 "Compact library",
@@ -269,11 +277,24 @@ impl App {
     fn playback(&mut self, ui: &mut Ui, fx: &mut Effects) {
         let accent = self.accent;
         widgets::card(ui, 0, "Between songs", |ui| {
-            widgets::row(ui, "Crossfade", "Fade one song into the next", |ui| {
-                fx.save |= ui
-                    .add(egui::Slider::new(&mut self.settings.crossfade, 0..=12).suffix(" s"))
-                    .changed();
-            });
+            let mut fading = self.settings.crossfade > 0;
+            if widgets::switch_row(
+                ui,
+                "Crossfade",
+                "Fade one song into the next",
+                &mut fading,
+                accent,
+            ) {
+                self.settings.crossfade = if fading { 5 } else { 0 };
+                fx.save = true;
+            }
+            if fading {
+                widgets::row(ui, "Crossfade length", "", |ui| {
+                    fx.save |= ui
+                        .add(egui::Slider::new(&mut self.settings.crossfade, 1..=12).suffix(" s"))
+                        .changed();
+                });
+            }
             fx.reconnect |= widgets::switch_row(
                 ui,
                 "Gapless",
@@ -294,6 +315,22 @@ impl App {
                 "When off, explicit tracks are skipped",
                 &mut self.settings.explicit,
                 accent,
+            );
+        });
+        widgets::card(ui, 1, "Shuffle", |ui| {
+            widgets::row(
+                ui,
+                "Shuffle style",
+                "Used by True shuffle and Shuffle all pinned",
+                |ui| {
+                    fx.save |= widgets::segmented(
+                        ui,
+                        "shuffle-style",
+                        &[(false, "Pure random"), (true, "Spread artists")],
+                        &mut self.settings.spread_artists,
+                        accent,
+                    );
+                },
             );
         });
         widgets::card(ui, 1, "Quality", |ui| {
@@ -390,17 +427,24 @@ impl App {
         widgets::card(ui, 0, "Equalizer", |ui| {
             fx.save |=
                 widgets::switch_row(ui, "Equalizer on", "", &mut self.settings.eq_on, accent);
-            ui.horizontal_wrapped(|ui| {
-                for (name, gains) in EQ_PRESETS {
-                    if ui
-                        .selectable_label(self.settings.eq == gains, name)
-                        .clicked()
-                    {
-                        self.settings.eq = gains;
-                        self.settings.eq_on = true;
-                        fx.save = true;
-                    }
-                }
+            widgets::row(ui, "Presets", "", |ui| {
+                let current = EQ_PRESETS
+                    .iter()
+                    .find(|(_, gains)| *gains == self.settings.eq)
+                    .map_or("Custom", |(name, _)| *name);
+                egui::ComboBox::from_id_salt("eq-preset")
+                    .selected_text(current)
+                    .width(180.0)
+                    .height(360.0)
+                    .show_ui(ui, |ui| {
+                        for (name, gains) in EQ_PRESETS {
+                            if ui.selectable_label(current == name, name).clicked() {
+                                self.settings.eq = gains;
+                                self.settings.eq_on = true;
+                                fx.save = true;
+                            }
+                        }
+                    });
             });
             ui.add_space(10.0);
             fx.save |= equalizer(ui, &mut self.settings.eq, self.settings.eq_on, accent);
@@ -484,6 +528,11 @@ impl App {
                 &mut self.settings.notifications,
                 accent,
             );
+            widgets::row(ui, "Windows notification settings", "", |ui| {
+                if ui.button("Open").clicked() {
+                    crate::platform::system::open_notification_settings();
+                }
+            });
         });
         widgets::card(ui, 1, "Home and library", |ui| {
             fx.save |= widgets::switch_row(
@@ -701,4 +750,59 @@ fn equalizer(ui: &mut Ui, gains: &mut [f32; 6], on: bool, accent: Color32) -> bo
             .circle_filled(p, if hot { 7.0 } else { 5.0 }, theme::text());
     }
     changed
+}
+
+/// Dense, Default and Spacious pictures over the seven zoom steps.
+fn zoom_picker(ui: &mut Ui, zoom: &mut f32, accent: Color32) -> bool {
+    let mut percent = (*zoom * 10.0).round() as u8 * 10;
+    let before = percent;
+    ui.label("Zoom level");
+    ui.label(
+        RichText::new("You can also press Ctrl + or Ctrl −")
+            .small()
+            .color(theme::dim()),
+    );
+    ui.columns(3, |columns| {
+        for (column, (name, value, cells)) in
+            columns
+                .iter_mut()
+                .zip([("Dense", 70u8, 5), ("Default", 100, 4), ("Spacious", 130, 3)])
+        {
+            column.vertical_centered(|ui| {
+                let (rect, response) = ui.allocate_exact_size(vec2(84.0, 62.0), Sense::click());
+                let chosen = percent == value;
+                let ink = if chosen { accent } else { theme::dim() };
+                let painter = ui.painter();
+                painter.rect_filled(rect, 6.0, ink.gamma_multiply(0.14));
+                let inner = rect.shrink(6.0);
+                let width = (inner.width() - (cells - 1) as f32 * 3.0) / cells as f32;
+                for i in 0..cells {
+                    let x = inner.left() + i as f32 * (width + 3.0);
+                    for (top, height) in [(0.0, 7.0), (10.0, 7.0), (21.0, inner.height() - 21.0)] {
+                        painter.rect_filled(
+                            Rect::from_min_size(pos2(x, inner.top() + top), vec2(width, height)),
+                            2.0,
+                            ink.gamma_multiply(if chosen { 1.0 } else { 0.55 }),
+                        );
+                    }
+                }
+                if response.clicked() {
+                    percent = value;
+                }
+                ui.label(RichText::new(name).small());
+            });
+        }
+    });
+    ui.horizontal(|ui| {
+        let options = [70, 80, 90, 100, 110, 120, 130].map(|p| (p, format!("{p}%")));
+        let options: Vec<(u8, &str)> = options.iter().map(|(p, l)| (*p, l.as_str())).collect();
+        widgets::segmented(ui, "zoom", &options, &mut percent, accent);
+        if ui.button("Reset").clicked() {
+            percent = 100;
+        }
+    });
+    if percent != before {
+        *zoom = f32::from(percent) / 100.0;
+    }
+    percent != before
 }

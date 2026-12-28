@@ -91,31 +91,73 @@ mod imp {
 
 pub use imp::*;
 
-/// The app mark, drawn in code: a rounded glass tile with sound bars.
-pub fn icon_rgba(size: u32) -> Vec<u8> {
+/// The logo: four sound bars on a tile of glass, coloured to match the theme.
+pub fn icon_rgba(size: u32, accent: [u8; 3], light: bool) -> Vec<u8> {
+    fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+    }
+    let accent = accent.map(f32::from);
+    let white = [255.0; 3];
+    let base = if light {
+        [238.0, 241.0, 250.0]
+    } else {
+        [16.0, 18.0, 30.0]
+    };
     let mut out = vec![0u8; (size * size * 4) as usize];
     let s = size as f32;
     for y in 0..size {
         for x in 0..size {
             let (u, v) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
-            let r = 0.24;
-            let dx = (r - u).max(u - (1.0 - r)).max(0.0);
-            let dy = (r - v).max(v - (1.0 - r)).max(0.0);
-            let alpha = ((r - (dx * dx + dy * dy).sqrt()) * s + 0.5).clamp(0.0, 1.0);
-            let t = (u + v) / 2.0;
-            let mut c = [90.0 + t * 60.0, 200.0 - t * 110.0, 230.0 + t * 20.0];
-            for (cx, half) in [(0.26, 0.12), (0.42, 0.27), (0.58, 0.18), (0.74, 0.09)] {
+            // signed distance to the rounded square, in tile widths
+            let r = 0.27;
+            let (qx, qy) = ((u - 0.5).abs() - (0.5 - r), (v - 0.5).abs() - (0.5 - r));
+            let edge = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
+            let alpha = (0.5 - edge * s).clamp(0.0, 1.0);
+
+            // coloured light pooling behind the glass, strongest at two corners
+            let glow = |cx: f32, cy: f32| (1.0 - (u - cx).hypot(v - cy) / 0.95).max(0.0);
+            let mut c = mix(base, accent, 0.75 * glow(0.08, 0.04).powi(2));
+            c = mix(c, accent, 0.55 * glow(0.98, 1.0).powi(2));
+            // sheen across the top half
+            let sheen = (1.0 - (v + (u - 0.5) * 0.25) / 0.52).clamp(0.0, 1.0);
+            c = mix(c, white, 0.16 * sheen);
+
+            for (cx, half) in [(0.26, 0.11), (0.42, 0.26), (0.58, 0.18), (0.74, 0.08)] {
                 let dy = ((v - 0.5f32).abs() - half).max(0.0);
-                let d = ((u - cx) * (u - cx) + dy * dy).sqrt();
-                let cover = ((0.048 - d) * s + 0.5).clamp(0.0, 1.0);
-                c = c.map(|k| k + (255.0 - k) * cover);
+                let d = (u - cx).hypot(dy) - 0.056;
+                let halo = (1.0 - d.max(0.0) / 0.09).clamp(0.0, 1.0);
+                c = mix(c, accent, 0.35 * halo * halo);
+                let t = ((v - 0.24) / 0.52).clamp(0.0, 1.0);
+                let fill = if light {
+                    mix(accent, [20.0, 24.0, 40.0], 0.35 * t)
+                } else {
+                    mix(mix(accent, white, 0.85), accent, t)
+                };
+                c = mix(c, fill, (0.5 - d * s).clamp(0.0, 1.0));
             }
+
+            // bright rim where the glass catches the light
+            let rim = (1.0 - (-edge * s - 0.5).abs() / (s * 0.012).max(1.0)).clamp(0.0, 1.0);
+            let lit = 0.18 + 0.5 * ((u + v) / 2.0 - 0.5).abs() * 2.0;
+            c = mix(c, white, rim * lit);
+
             let i = ((y * size + x) * 4) as usize;
-            out[i] = c[0] as u8;
-            out[i + 1] = c[1] as u8;
-            out[i + 2] = c[2] as u8;
-            out[i + 3] = (alpha * 255.0) as u8;
+            for k in 0..3 {
+                out[i + k] = c[k].round() as u8;
+            }
+            out[i + 3] = (alpha * 255.0).round() as u8;
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// `cargo test export_icon -- --ignored` writes the artwork behind assets/icon.ico.
+    #[test]
+    #[ignore]
+    fn export_icon() {
+        let rgba = super::icon_rgba(512, crate::config::DEFAULT_ACCENT, false);
+        std::fs::write(std::env::temp_dir().join("rustify-icon.rgba"), rgba).unwrap();
+    }
 }

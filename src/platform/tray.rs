@@ -5,6 +5,14 @@ use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+pub fn icon(accent: [u8; 3], light: bool) -> anyhow::Result<Icon> {
+    Ok(Icon::from_rgba(
+        super::icon_rgba(32, accent, light),
+        32,
+        32,
+    )?)
+}
+
 pub fn create(
     ctx: eframe::egui::Context,
     hwnd: isize,
@@ -60,6 +68,6 @@ pub fn create(
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .with_tooltip(crate::config::APP_NAME)
-        .with_icon(Icon::from_rgba(super::icon_rgba(32), 32, 32)?)
+        .with_icon(icon(crate::config::DEFAULT_ACCENT, false)?)
         .build()?)
 }
