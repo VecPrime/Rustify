@@ -1,6 +1,6 @@
 [package]
 name = "rustify"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "Lightweight native Spotify Premium client"
 publish = false
@@ -28,6 +28,7 @@ librespot-oauth = { version = "0.8.0", default-features = false, features = ["ru
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 cpal = "0.16"
+memmap2 = "0.9"
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
 url = "2"
 keyring = { version = "3", features = ["windows-native"] }

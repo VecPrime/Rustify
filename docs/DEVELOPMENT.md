@@ -14,7 +14,7 @@ cargo test
 The installer needs [NSIS](https://nsis.sourceforge.io):
 
 ```powershell
-makensis /DVERSION=2.0.1 /DEXE=%CD%\target\release\rustify.exe installer\rustify.nsi
+makensis /DVERSION=2.0.2 /DEXE=%CD%\target\release\rustify.exe installer\rustify.nsi
 ```
 
 The release profile uses `opt-level = 3`, `lto = true` and `strip = true`.
@@ -23,7 +23,7 @@ The release profile uses `opt-level = 3`, `lto = true` and `strip = true`.
 
 1. One time only: add the repository secret `RUSTIFY_SIGNING_KEY` with the contents of your private key file.
 2. Raise `version` in `Cargo.toml` and push.
-3. Run the **release** workflow from the Actions tab (or push a tag such as `v2.0.1`).
+3. Run the **release** workflow from the Actions tab (or push a tag such as `v2.0.2`).
 
 Installed copies accept an update only if it is signed by that key for that exact version. Keep a copy of the key; without it, existing installs can't be updated. The public half is `assets/update.pub`.
 

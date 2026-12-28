@@ -153,8 +153,10 @@ impl App {
                 "audio: idle".to_string()
             };
             let text = format!(
-                "RAM {:.0} MB  |  {buffer}{}",
+                "RAM {:.0} MB (covers {:.0}, background {:.0})  |  {buffer}{}",
                 platform::memory() as f64 / 1_048_576.0,
+                self.textures.bytes() as f64 / 1_048_576.0,
+                self.backdrop.bytes() as f64 / 1_048_576.0,
                 self.search
                     .last_ms
                     .map_or(String::new(), |ms| format!("  |  search {ms} ms"))

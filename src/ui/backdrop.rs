@@ -123,6 +123,17 @@ impl Backdrop {
         self.loading.is_some()
     }
 
+    /// Memory held by the decoded picture or GIF.
+    pub fn bytes(&self) -> usize {
+        let size = |i: &ColorImage| i.pixels().len() * 4;
+        self.picture.as_ref().map_or(0, |p| {
+            p.frames
+                .iter()
+                .map(|f| size(&f.sharp) + size(&f.frosted))
+                .sum()
+        })
+    }
+
     pub fn frames(&self) -> usize {
         self.picture.as_ref().map_or(0, |p| p.frames.len())
     }

@@ -26,6 +26,10 @@ fn key(url: &str, side: u32) -> String {
 }
 
 impl Textures {
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub fn insert(&mut self, ctx: &egui::Context, key: String, art: Option<Art>) {
         let Some(slot) = self.slots.get_mut(&key) else {
             return;

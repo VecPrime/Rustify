@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "rustify"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4841,6 +4841,7 @@ dependencies = [
  "librespot-oauth",
  "librespot-playback",
  "log",
+ "memmap2",
  "minisign-verify",
  "open",
  "rand 0.8.8",

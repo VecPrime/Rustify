@@ -31,7 +31,8 @@ use crate::update::Update;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Ui};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 
@@ -142,16 +143,33 @@ fn window_handle(cc: &eframe::CreationContext) -> isize {
     }
 }
 
+/// Maps a Windows font instead of reading it in: only the parts that get drawn take
+/// memory, which matters for the Chinese, Japanese and Korean ones (tens of megabytes).
+fn map_font(name: &str) -> Option<&'static [u8]> {
+    static MAPPED: Mutex<BTreeMap<String, &'static [u8]>> = Mutex::new(BTreeMap::new());
+    let mut mapped = MAPPED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(bytes) = mapped.get(name) {
+        return Some(bytes);
+    }
+    let file = std::fs::File::open(format!("C:\\Windows\\Fonts\\{name}")).ok()?;
+    // SAFETY: system font files aren't rewritten while programs are using them.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    // kept for the life of the program, as the fonts are
+    let bytes: &'static [u8] = Box::leak(Box::new(map));
+    mapped.insert(name.into(), bytes);
+    Some(bytes)
+}
+
 /// Windows fonts give wider language coverage than the built-in ones.
 fn load_fonts(ctx: &egui::Context, cjk: bool) {
     let mut fonts = egui::FontDefinitions::default();
     let mut add = |name: &str, first: bool| {
-        let Ok(bytes) = std::fs::read(format!("C:\\Windows\\Fonts\\{name}")) else {
+        let Some(bytes) = map_font(name) else {
             return;
         };
         fonts
             .font_data
-            .insert(name.into(), Arc::new(egui::FontData::from_owned(bytes)));
+            .insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
         if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
             if first {
                 family.insert(0, name.into());
