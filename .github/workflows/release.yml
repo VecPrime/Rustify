@@ -1,0 +1,53 @@
+# Push a tag like v1.0.1 (or press "Run workflow") to build, sign and publish.
+name: release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release for the version in Cargo.toml
+        type: boolean
+        default: true
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq glasswave | ForEach-Object version
+          "VERSION=$version" >> $env:GITHUB_ENV
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match version $version" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=$version "/DEXE=$PWD\target\release\glasswave.exe" installer\glasswave.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glasswave-installer
+          path: dist/Glasswave-setup.exe
+      - name: Sign and publish
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.GLASSWAVE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" || { echo "::error::Add the GLASSWAVE_SIGNING_KEY secret first"; exit 1; }
+          cargo install rsign2 --locked
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key"
+          rsign sign -W -s "$RUNNER_TEMP/key" -t "v$VERSION" -x dist/Glasswave-setup.exe.minisig dist/Glasswave-setup.exe
+          rm "$RUNNER_TEMP/key"
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Glasswave $VERSION" --generate-notes
+          gh release upload "v$VERSION" dist/Glasswave-setup.exe dist/Glasswave-setup.exe.minisig --clobber
