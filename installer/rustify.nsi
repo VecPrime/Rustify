@@ -39,6 +39,8 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Rustify.lnk" "$INSTDIR\Rustify.exe"
   CreateShortcut "$DESKTOP\Rustify.lnk" "$INSTDIR\Rustify.exe"
+  ; make Windows redraw icons it has cached from an older version
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "Rustify"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\Rustify.exe"
