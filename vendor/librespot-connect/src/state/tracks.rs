@@ -411,6 +411,21 @@ impl<'ct> ConnectState {
         Ok(())
     }
 
+    /// Puts a track at the very front of the upcoming list (Glasswave patch).
+    pub fn play_next(&mut self, track: ProvidedTrack) {
+        self.add_to_queue(track, false);
+        let next_tracks = self.next_tracks_mut();
+        // `add_to_queue` put it after the other queued songs; bring it to the front
+        let added = next_tracks.iter().rposition(|t| t.is_queue());
+        if let Some(at) = added {
+            let mut all: Vec<ProvidedTrack> = next_tracks.drain(..).collect();
+            let track = all.remove(at);
+            all.insert(0, track);
+            next_tracks.extend(all);
+        }
+        self.update_queue_revision();
+    }
+
     pub fn add_to_queue(&mut self, mut track: ProvidedTrack, rev_update: bool) {
         track.uid = format!("q{}", self.queue_count);
         self.queue_count += 1;

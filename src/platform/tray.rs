@@ -18,15 +18,28 @@ pub fn create(
     hwnd: isize,
     cmds: CmdTx,
     quitting: Arc<AtomicBool>,
-) -> anyhow::Result<TrayIcon> {
+) -> anyhow::Result<(TrayIcon, MenuItem)> {
     let menu = Menu::new();
+    // the current song, shown greyed at the top
+    let song = MenuItem::new("Nothing playing", false, None);
+    let previous = MenuItem::new("Previous", true, None);
     let play = MenuItem::new("Play / Pause", true, None);
     let next = MenuItem::new("Next", true, None);
     let show = MenuItem::new("Show / Hide", true, None);
     let quit = MenuItem::new("Quit", true, None);
-    menu.append_items(&[&play, &next, &PredefinedMenuItem::separator(), &show, &quit])?;
+    menu.append_items(&[
+        &song,
+        &PredefinedMenuItem::separator(),
+        &previous,
+        &play,
+        &next,
+        &PredefinedMenuItem::separator(),
+        &show,
+        &quit,
+    ])?;
 
-    let (play, next, show, quit) = (
+    let (previous, play, next, show, quit) = (
+        previous.id().clone(),
         play.id().clone(),
         next.id().clone(),
         show.id().clone(),
@@ -34,7 +47,9 @@ pub fn create(
     );
     let menu_ctx = ctx.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-        if e.id == play {
+        if e.id == previous {
+            let _ = cmds.try_send(Cmd::Prev);
+        } else if e.id == play {
             let _ = cmds.try_send(Cmd::Toggle);
         } else if e.id == next {
             let _ = cmds.try_send(Cmd::Next);
@@ -66,10 +81,20 @@ pub fn create(
         }
     }));
 
-    Ok(TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .with_tooltip(crate::config::APP_NAME)
         .with_icon(icon(crate::config::DEFAULT_ACCENT, false)?)
-        .build()?)
+        .build()?;
+    Ok((tray, song))
+}
+
+/// "Title — Artist", cut to a width a menu can show; `&` would mark a shortcut letter.
+pub fn song_label(title: &str, artists: &str) -> String {
+    let mut text = format!("{title} — {artists}");
+    if text.chars().count() > 48 {
+        text = text.chars().take(47).collect::<String>() + "…";
+    }
+    text.replace('&', "&&")
 }

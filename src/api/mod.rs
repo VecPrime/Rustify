@@ -33,6 +33,16 @@ impl Api {
         url: &str,
         query: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
+        self.send_body(method, url, query, None).await
+    }
+
+    async fn send_body(
+        &self,
+        method: Method,
+        url: &str,
+        query: &[(&str, &str)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response> {
         let url = if url.starts_with("http") {
             url.to_string()
         } else {
@@ -51,7 +61,11 @@ impl Api {
                 .request(method.clone(), &url)
                 .bearer_auth(token)
                 .query(query);
-            if method != Method::GET {
+            if let Some(body) = body {
+                req = req
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body.to_string());
+            } else if method != Method::GET {
                 req = req.header(reqwest::header::CONTENT_LENGTH, 0);
             }
             let response = match req.send().await {
@@ -243,22 +257,63 @@ impl Api {
         let _ = self.send(Method::GET, "/me", &[]).await;
     }
 
-    /// Names for queued URIs (up to 50 at a time).
+    /// Removes every copy of a track from a playlist.
+    pub async fn remove_from_playlist(&self, id: &str, uri: &str) -> Result<()> {
+        let body = serde_json::json!({ "items": [{ "uri": uri }] });
+        self.send_body(Method::DELETE, &format!("/playlists/{id}/items"), &[], Some(&body))
+            .await?;
+        Ok(())
+    }
+
+    /// A new, private playlist.
+    pub async fn create_playlist(&self, name: &str) -> Result<Playlist> {
+        let body = serde_json::json!({ "name": name, "public": false });
+        let response = self
+            .send_body(Method::POST, "/me/playlists", &[], Some(&body))
+            .await?;
+        response
+            .json()
+            .await
+            .map_err(|e| anyhow!("unexpected reply from Spotify: {e}"))
+    }
+
+    pub async fn playlist(&self, id: &str) -> Result<Playlist> {
+        self.get(&format!("/playlists/{id}"), &[]).await
+    }
+
+    pub async fn artist(&self, id: &str) -> Result<Artist> {
+        self.get(&format!("/artists/{id}"), &[]).await
+    }
+
+    pub async fn track(&self, id: &str) -> Result<Track> {
+        self.get(&format!("/tracks/{id}"), &[]).await
+    }
+
+    /// Names for queued URIs. Spotify dropped the "several tracks" request for personal
+    /// apps in 2026, so they are asked for one at a time, a few in parallel.
     pub async fn tracks(&self, uris: &[String]) -> Result<Vec<Track>> {
-        #[derive(serde::Deserialize)]
-        struct Wrap {
-            tracks: Vec<Option<Track>>,
-        }
-        let ids: Vec<&str> = uris
+        let ids: Vec<String> = uris
             .iter()
             .filter_map(|u| u.strip_prefix("spotify:track:"))
-            .take(50)
+            .take(30)
+            .map(str::to_string)
             .collect();
-        if ids.is_empty() {
-            return Ok(Vec::new());
+        let mut found = Vec::new();
+        for few in ids.chunks(5) {
+            let mut set = tokio::task::JoinSet::new();
+            for id in few {
+                let (api, id) = (self.clone(), id.clone());
+                set.spawn(async move { api.track(&id).await });
+            }
+            while let Some(done) = set.join_next().await {
+                match done {
+                    Ok(Ok(t)) => found.push(t),
+                    Ok(Err(e)) => log::warn!("track name: {e}"),
+                    Err(e) => log::warn!("track name: {e}"),
+                }
+            }
         }
-        let wrap: Wrap = self.get("/tracks", &[("ids", &ids.join(","))]).await?;
-        Ok(wrap.tracks.into_iter().flatten().collect())
+        Ok(found)
     }
 
     pub async fn recently_played(&self) -> Result<Vec<Track>> {

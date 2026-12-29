@@ -10,6 +10,25 @@ use eframe::egui::{self, pos2, vec2, Align2, Rect, RichText, Sense, Ui, UiBuilde
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+/// What a pasted Spotify link or URI points at: ("track" | "album" | "artist" | "playlist", id).
+pub fn parse_link(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    let rest = if let Some(uri) = text.strip_prefix("spotify:") {
+        uri.split_once(':')?
+    } else {
+        let url = text.strip_prefix("https://").unwrap_or(text);
+        let mut path = url.strip_prefix("open.spotify.com/")?;
+        if path.starts_with("intl-") {
+            path = path.split_once('/')?.1;
+        }
+        path.split_once('/')?
+    };
+    let (kind, id) = rest;
+    let id = id.split(['?', '#', '/']).next()?;
+    let known = matches!(kind, "track" | "album" | "artist" | "playlist");
+    (known && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((kind, id))
+}
+
 /// Wait this long after the last keystroke.
 const DEBOUNCE: Duration = Duration::from_millis(180);
 
@@ -49,6 +68,10 @@ impl Search {
         self.generation += 1;
         let q = self.query.trim().to_lowercase();
         self.waiting = (false, false);
+        // links are opened rather than searched for
+        if parse_link(&self.query).is_some() {
+            return None;
+        }
         if q.is_empty() {
             self.results = Default::default();
             self.showing.clear();
@@ -143,7 +166,7 @@ impl App {
 
     pub(super) fn search_view(&mut self, ui: &mut Ui) {
         let edit = egui::TextEdit::singleline(&mut self.search.query)
-            .hint_text("What do you want to play?")
+            .hint_text("What do you want to play? You can paste a Spotify link too.")
             .desired_width(f32::INFINITY)
             .margin(vec2(40.0, 12.0))
             .font(egui::FontId::proportional(16.0));
@@ -161,6 +184,21 @@ impl App {
         }
         if response.changed() {
             self.search.typed();
+            if let Some((kind, id)) = parse_link(&self.search.query) {
+                let (kind, id) = (kind.to_string(), id.to_string());
+                self.search.query.clear();
+                let ctx = ui.ctx().clone();
+                match kind.as_str() {
+                    "track" => {
+                        self.say("Opening the song…");
+                        self.backend.linked_track(id);
+                    }
+                    "album" => self.navigate(&ctx, Page::Album(id), None),
+                    "artist" => self.navigate(&ctx, Page::Artist(id), None),
+                    _ => self.navigate(&ctx, Page::Playlist(id), None),
+                }
+                return;
+            }
         }
         // a thin bar sweeps under the box while Spotify is answering
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
@@ -336,4 +374,25 @@ impl App {
 fn section(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(text).size(17.0).strong());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_link;
+
+    #[test]
+    fn spotify_links() {
+        assert_eq!(
+            parse_link(" https://open.spotify.com/track/4iV5W9uY?si=abc "),
+            Some(("track", "4iV5W9uY"))
+        );
+        assert_eq!(
+            parse_link("open.spotify.com/intl-de/album/1A2b"),
+            Some(("album", "1A2b"))
+        );
+        assert_eq!(parse_link("spotify:playlist:37i9"), Some(("playlist", "37i9")));
+        assert_eq!(parse_link("https://example.com/track/1"), None);
+        assert_eq!(parse_link("track/abc"), None);
+        assert_eq!(parse_link("spotify:track:../x"), None);
+    }
 }

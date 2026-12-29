@@ -5,6 +5,7 @@ mod auth;
 mod backend;
 mod cache;
 mod config;
+mod logfile;
 mod lyrics;
 mod platform;
 mod player;
@@ -14,10 +15,10 @@ mod update;
 use eframe::egui;
 
 fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     if !platform::claim_single_instance() {
         return Ok(());
     }
+    logfile::start();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

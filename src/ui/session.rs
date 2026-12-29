@@ -81,7 +81,11 @@ impl App {
             position_ms,
         };
         if let Ok(json) = serde_json::to_string(&saved) {
-            let _ = std::fs::write(data_dir().join("session.json"), json);
+            // most saves find nothing changed; don't touch the disk for those
+            if json != self.saved_json && std::fs::write(data_dir().join("session.json"), &json).is_ok()
+            {
+                self.saved_json = json;
+            }
         }
     }
 

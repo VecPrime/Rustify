@@ -208,13 +208,35 @@ impl App {
         row.spacing_mut().item_spacing.x = 4.0;
         let volume = self.drag_volume.unwrap_or(self.now.volume);
         let width = (right.width() - 178.0).clamp(40.0, 110.0);
-        let (at, done) = theme::slider(
-            &mut row,
-            egui::Id::unique("volume"),
-            width,
-            volume as f32 / 100.0,
-            accent,
-        );
+        let slider = row.scope(|ui| {
+            theme::slider(
+                ui,
+                egui::Id::unique("volume"),
+                width,
+                volume as f32 / 100.0,
+                accent,
+            )
+        });
+        let (at, done) = slider.inner;
+        // scrolling over the bar nudges the volume
+        if row.rect_contains_pointer(slider.response.rect.expand(8.0)) {
+            let turned: f32 = row.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                        _ => None,
+                    })
+                    .sum()
+            });
+            if turned != 0.0 {
+                let step = if turned > 0.0 { 5 } else { -5 };
+                let v = (i16::from(volume) + step).clamp(0, 100) as u8;
+                self.send(Cmd::Volume(v));
+                self.settings.volume = v;
+                self.save_settings();
+            }
+        }
         if let Some(v) = at {
             let v = (v * 100.0).round() as u8;
             // apply while dragging, but only when the step changes

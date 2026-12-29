@@ -33,6 +33,7 @@
 
 ### 🔀 Your rules
 - True shuffle of a playlist, Liked Songs or every pin
+- Play next, or add to the queue
 - Trim intros and outros
 - Block songs or artists, with Undo
 - Sleep timer
@@ -44,6 +45,8 @@
 
 ### 🔎 Finding things
 - Fast search with recent searches
+- Paste a Spotify link to open it
+- Jump to the playing song in a long list
 - Filter and sort long lists
 - Search Liked Songs by a line of lyrics
 - Back and forward, like a browser
@@ -53,7 +56,7 @@
 
 ### 📚 Library
 - Pinned playlists in the sidebar
-- Add to playlist from any song
+- Make playlists, add and remove songs
 - Copy a song link
 - Artists split into Albums, EPs and Singles
 
@@ -75,7 +78,8 @@
 - Mini player that stays on top
 - Global shortcuts that work in games
 - Reopens where you left off
-- Tray, media keys, Discord status, signed auto-update
+- Tray with the current song, media keys, Discord status
+- Signed auto-update, and an error log you can open
 
 </td>
 </tr>
@@ -123,6 +127,7 @@ You need **Spotify Premium**.
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> | Search |
 | <kbd>Ctrl</kbd> + <kbd>M</kbd> | Mini player |
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd>, mouse side buttons | Back and forward |
+| Scroll over the volume bar | Volume |
 
 | Anywhere (turn on in **Settings → General**) | |
 |---|---|

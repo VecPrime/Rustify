@@ -14,7 +14,7 @@ cargo test
 The installer needs [NSIS](https://nsis.sourceforge.io):
 
 ```powershell
-makensis /DVERSION=2.1.1 /DEXE=%CD%\target\release\rustify.exe installer\rustify.nsi
+makensis /DVERSION=2.2.0 /DEXE=%CD%\target\release\rustify.exe installer\rustify.nsi
 ```
 
 The release profile uses `opt-level = 3`, `lto = true` and `strip = true`.

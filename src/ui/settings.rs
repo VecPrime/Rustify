@@ -687,6 +687,15 @@ impl App {
                         }
                     }
                 }
+                if ui
+                    .button("Open log")
+                    .on_hover_text("Errors and crashes, to send if something breaks")
+                    .clicked()
+                {
+                    if let Err(e) = open::that(crate::logfile::path()) {
+                        log::warn!("could not open the log: {e}");
+                    }
+                }
                 if ui.button("Sign out").clicked() {
                     self.sign_out();
                 }

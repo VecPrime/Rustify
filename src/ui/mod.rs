@@ -130,6 +130,13 @@ pub struct App {
     hwnd: isize,
     quitting: Arc<AtomicBool>,
     tray: Option<tray_icon::TrayIcon>,
+    tray_song: Option<tray_icon::menu::MenuItem>,
+    tray_shows: String,
+    /// Name being typed for a new playlist, and the song to put in it.
+    new_playlist: Option<(String, Option<String>)>,
+    /// A song to scroll the open list to.
+    jump: Option<String>,
+    saved_json: String,
     cjk_loaded: bool,
 
     history: Vec<(Page, session::Known)>,
@@ -241,6 +248,7 @@ impl App {
                 platform::tray::create(ctx.clone(), hwnd, engine.cmds.clone(), quitting.clone())
             })
             .and_then(|t| t.map_err(|e| log::warn!("tray unavailable: {e}")).ok());
+        let (tray, tray_song) = tray.unzip();
         platform::media::spawn(
             hwnd,
             engine.cmds.clone(),
@@ -341,6 +349,11 @@ impl App {
             hwnd,
             quitting,
             tray: tray,
+            tray_song,
+            tray_shows: String::new(),
+            new_playlist: None,
+            jump: None,
+            saved_json: String::new(),
             cjk_loaded: false,
             history: Vec::new(),
             forward: Vec::new(),
@@ -582,6 +595,7 @@ impl App {
     }
 
     fn show_page(&mut self, ctx: &egui::Context, page: Page, known: session::Known) {
+        self.jump = None;
         self.sort = Default::default();
         self.page = page.clone();
         self.page_changed = Instant::now();
@@ -645,6 +659,7 @@ impl App {
         self.source = Default::default();
         self.now.track = None;
         let _ = std::fs::remove_file(crate::config::data_dir().join("session.json"));
+        self.saved_json.clear();
         self.page = Page::Home;
         self.screen = Screen::Setup;
     }
@@ -772,6 +787,29 @@ impl App {
                 self.update_later = false;
             }
             Event::LastPlayed(track) => self.show_last_played(&track),
+            Event::Removed(id, uri) => {
+                if let Some(c) = self.content.get_mut(&Page::Playlist(id)) {
+                    c.tracks.retain(|t| t.uri != uri);
+                }
+                self.say("Removed from the playlist");
+            }
+            Event::Created(p) => {
+                self.say(format!("Made {}", p.name));
+                self.sidebar.insert(0, (*p).clone());
+                if let Some(c) = self.content.get_mut(&Page::Playlists) {
+                    c.playlists.insert(0, *p);
+                }
+            }
+            Event::Linked(track) => {
+                let album = track.album.as_ref().map(|a| a.id.clone());
+                match album.filter(|id| !id.is_empty()) {
+                    Some(id) => {
+                        self.navigate(ctx, Page::Album(id), None);
+                        self.jump = Some(track.uri.clone());
+                    }
+                    None => self.say("Couldn't open that song."),
+                }
+            }
             Event::Checked(found) => {
                 self.checking = false;
                 match found {
@@ -884,6 +922,19 @@ impl App {
             };
         }
         self.refresh_logo(ctx);
+        let playing = self
+            .now
+            .track
+            .as_ref()
+            .map_or("Nothing playing".to_string(), |t| {
+                platform::tray::song_label(&t.title, &t.artists)
+            });
+        if let Some(item) = &self.tray_song {
+            if self.tray_shows != playing {
+                item.set_text(&playing);
+                self.tray_shows = playing;
+            }
+        }
         if matches!(self.drawer, Some(Drawer::Queue | Drawer::NowPlaying)) {
             let missing: Vec<String> = self
                 .now

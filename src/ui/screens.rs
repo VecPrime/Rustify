@@ -209,6 +209,8 @@ impl App {
             }
         }
 
+        self.playlist_dialog(&ctx);
+
         let Some(update) = self.update.clone() else {
             return;
         };
@@ -241,6 +243,44 @@ impl App {
                     }
                 });
             });
+    }
+}
+
+impl App {
+    fn playlist_dialog(&mut self, ctx: &egui::Context) {
+        let Some((mut name, first)) = self.new_playlist.take() else {
+            return;
+        };
+        let (mut create, mut close) = (false, false);
+        egui::Window::new("New playlist")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(300.0);
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text("Name")
+                        .char_limit(100)
+                        .desired_width(f32::INFINITY),
+                );
+                if ui.memory(|m| m.focused().is_none()) {
+                    edit.request_focus();
+                }
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.horizontal(|ui| {
+                    let named = !name.trim().is_empty();
+                    create = ui.add_enabled(named, egui::Button::new("Create")).clicked()
+                        || (enter && named);
+                    close = ui.button("Cancel").clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+        if create {
+            self.backend.create_playlist(name.trim().to_string(), first);
+        } else if !close {
+            self.new_playlist = Some((name, first));
+        }
     }
 }
 

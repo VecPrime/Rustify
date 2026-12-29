@@ -230,6 +230,7 @@ impl App {
             "trim" => {
                 self.start_trim("spotify:track:demo0", "Paper Lanterns");
             }
+            "newlist" => self.new_playlist = Some(("Road trip".into(), None)),
             "mini" => self.mini = Some(Default::default()),
             "sorted" => {
                 self.page = Page::Liked;

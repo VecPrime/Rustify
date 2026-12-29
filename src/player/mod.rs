@@ -43,6 +43,7 @@ pub enum Cmd {
     Shuffle(bool),
     Repeat(Repeat),
     Enqueue(String),
+    PlayNext(String),
     Reorder {
         shown: Vec<String>,
         order: Vec<usize>,
@@ -518,6 +519,7 @@ fn apply(
             state.send_modify(|s| s.repeat = mode);
         }
         Cmd::Enqueue(uri) => spirc.add_to_queue(uri)?,
+        Cmd::PlayNext(uri) => spirc.play_next(uri)?,
         Cmd::Reorder { shown, order } => spirc.set_upcoming(shown, order)?,
         Cmd::Sleep(sleep) => state.send_modify(|s| s.sleep = sleep),
         Cmd::Restart => {}

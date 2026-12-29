@@ -140,6 +140,7 @@ enum SpircCommand {
     Load(LoadRequest),
     // Glasswave patch: local queue editing.
     AddToQueue(String),
+    PlayNext(String),
     SetUpcoming {
         shown: Vec<String>,
         order: Vec<usize>,
@@ -322,6 +323,11 @@ impl Spirc {
     /// Adds a track to the user queue (Glasswave patch).
     pub fn add_to_queue(&self, uri: String) -> Result<(), Error> {
         Ok(self.commands.send(SpircCommand::AddToQueue(uri))?)
+    }
+
+    /// Makes a track the very next one (Glasswave patch).
+    pub fn play_next(&self, uri: String) -> Result<(), Error> {
+        Ok(self.commands.send(SpircCommand::PlayNext(uri))?)
     }
 
     /// Reorders or removes upcoming tracks (Glasswave patch).
@@ -744,6 +750,13 @@ impl SpircTask {
                     ..Default::default()
                 };
                 self.connect_state.add_to_queue(track, true)
+            }
+            SpircCommand::PlayNext(uri) => {
+                let track = ProvidedTrack {
+                    uri,
+                    ..Default::default()
+                };
+                self.connect_state.play_next(track)
             }
             SpircCommand::SetUpcoming { shown, order } => self.handle_set_upcoming(shown, order),
         };

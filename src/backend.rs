@@ -59,6 +59,11 @@ pub enum Event {
     Indexed(String, String, usize),
     Update(Update),
     LastPlayed(Box<Track>),
+    /// A song was taken out of a playlist: (playlist, song).
+    Removed(String, String),
+    Created(Box<Playlist>),
+    /// The song behind a pasted link.
+    Linked(Box<Track>),
     /// The answer to "Check for updates".
     Checked(Result<Option<Update>, String>),
     Failed(String),
@@ -409,6 +414,52 @@ impl Backend {
         });
     }
 
+    pub fn remove_from_playlist(&self, id: String, uri: String) {
+        let Some(api) = self.api() else { return };
+        self.spawn(async move {
+            Some(match api.remove_from_playlist(&id, &uri).await {
+                Ok(()) => Event::Removed(id, uri),
+                Err(e) => {
+                    log::warn!("remove from playlist: {e}");
+                    Event::Failed("Couldn't remove it. You can only edit your own playlists.".into())
+                }
+            })
+        });
+    }
+
+    /// Makes a playlist and, if a song was given, puts it in.
+    pub fn create_playlist(&self, name: String, first: Option<String>) {
+        let Some(api) = self.api() else { return };
+        self.spawn(async move {
+            let made = match api.create_playlist(&name).await {
+                Ok(p) => p,
+                Err(e) => {
+                    log::warn!("new playlist: {e}");
+                    return Some(Event::Failed(
+                        "Couldn't make the playlist. Sign out and back in once, then try again."
+                            .into(),
+                    ));
+                }
+            };
+            if let Some(uri) = first {
+                if let Err(e) = api.add_to_playlist(&made.id, &uri).await {
+                    log::warn!("first song: {e}");
+                }
+            }
+            Some(Event::Created(Box::new(made)))
+        });
+    }
+
+    pub fn linked_track(&self, id: String) {
+        let Some(api) = self.api() else { return };
+        self.spawn(async move {
+            Some(match api.track(&id).await {
+                Ok(t) => Event::Linked(Box::new(t)),
+                Err(e) => Event::Failed(text(e)),
+            })
+        });
+    }
+
     pub fn check_updates(&self) {
         let me = self.clone();
         self.spawn(async move {
@@ -507,11 +558,26 @@ async fn fill(api: &Api, page: &Page, c: &mut Content) -> anyhow::Result<()> {
         }
         Page::Artist(id) => {
             c.context = Some(format!("spotify:artist:{id}"));
+            if c.title.is_empty() {
+                c.title = api.artist(id).await.map(|a| a.name).unwrap_or_default();
+            }
             c.albums = api.artist_albums(id).await?;
         }
         Page::Playlist(id) => {
             c.context = Some(format!("spotify:playlist:{id}"));
-            (c.tracks, c.next) = api.playlist_items(id, None).await?;
+            if c.title.is_empty() {
+                if let Ok(p) = api.playlist(id).await {
+                    c.cover = pick(&p.images, 200);
+                    c.title = p.name;
+                    c.subtitle = p.owner.display_name.unwrap_or_default();
+                }
+            }
+            match api.playlist_items(id, None).await {
+                Ok(found) => (c.tracks, c.next) = found,
+                // someone else's playlist: Spotify won't list it, but it can be played
+                Err(e) if e.to_string().contains("403") => log::info!("playlist not listable"),
+                Err(e) => return Err(e),
+            }
         }
         Page::Search | Page::Settings => {}
     }

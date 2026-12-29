@@ -359,6 +359,11 @@ impl App {
             }
         }
         response.context_menu(|ui| {
+            if ui.button("Play next").clicked() {
+                self.send(Cmd::PlayNext(t.uri.clone()));
+                self.say(format!("Playing next: {}", t.name));
+                ui.close();
+            }
             if ui.button("Add to queue").clicked() {
                 self.send(Cmd::Enqueue(t.uri.clone()));
                 ui.close();
@@ -371,6 +376,11 @@ impl App {
                 egui::ScrollArea::vertical()
                     .max_height(300.0)
                     .show(ui, |ui| {
+                        if ui.button("New playlist…").clicked() {
+                            self.new_playlist = Some((String::new(), Some(t.uri.clone())));
+                            ui.close();
+                        }
+                        ui.separator();
                         for p in &self.sidebar {
                             if ui.button(&p.name).clicked() {
                                 self.backend.add_to_playlist(
@@ -383,6 +393,16 @@ impl App {
                         }
                     });
             });
+            if let Page::Playlist(id) = &self.page {
+                if ui
+                    .button("Remove from this playlist")
+                    .on_hover_text("Takes out every copy of this song")
+                    .clicked()
+                {
+                    self.backend.remove_from_playlist(id.clone(), t.uri.clone());
+                    ui.close();
+                }
+            }
             if let Some(id) = t.uri.strip_prefix("spotify:track:") {
                 if ui.button("Copy song link").clicked() {
                     ui.ctx()
@@ -657,7 +677,13 @@ impl App {
                     Page::Playlists => self.grid_page(
                         ui,
                         "Your Playlists",
-                        |app, ui| app.playlist_cards(ui, &content.playlists),
+                        |app, ui| {
+                            if ui.button("New playlist").clicked() {
+                                app.new_playlist = Some((String::new(), None));
+                            }
+                            ui.add_space(8.0);
+                            app.playlist_cards(ui, &content.playlists)
+                        },
                         content.playlists.is_empty(),
                     ),
                     Page::Artist(_) => self.artist_page(ui, &content),
@@ -785,8 +811,20 @@ impl App {
                     ui.label(RichText::new(&c.subtitle).color(theme::dim()));
                 }
                 ui.horizontal(|ui| {
-                    if !c.tracks.is_empty() && self.play_button(ui, "Play") {
+                    // a list Spotify won't show can still be played by its address
+                    let playable = !c.tracks.is_empty()
+                        || (matches!(page, Page::Playlist(_)) && c.context.is_some());
+                    if playable && self.play_button(ui, "Play") {
                         self.play_from(c.context.clone(), &c.tracks, 0);
+                    }
+                    let playing = self.now.track.as_ref().map(|t| t.uri.clone());
+                    if let Some(uri) = playing {
+                        // long lists load in pieces, so it may be further down than loaded
+                        let here = c.tracks.iter().any(|t| t.uri == uri) || c.next.is_some();
+                        if here && ui.button("Jump to playing").clicked() {
+                            self.filter.clear();
+                            self.jump = Some(uri);
+                        }
                     }
                     if matches!(page, Page::Liked | Page::Playlist(_)) && !c.tracks.is_empty() {
                         let label = if self.filter.active() {
@@ -835,7 +873,13 @@ impl App {
             self.filter_bar(ui, page, c);
         }
         if c.tracks.is_empty() {
-            empty(ui, Icon::Playlist, "No tracks to show.");
+            let why = if matches!(page, Page::Playlist(_)) {
+                "No songs to list. Spotify only shows them for playlists you own or \
+                 collaborate on, but Play still works."
+            } else {
+                "No tracks to show."
+            };
+            empty(ui, Icon::Playlist, why);
         }
         let hide_extras = self.settings.originals_only && matches!(page, Page::Album(_));
         let filtering = self.filter.active() || self.sort != Default::default();
@@ -857,10 +901,30 @@ impl App {
         let count = rows.len() + usize::from(c.next.is_some());
         let row = self.row_height();
         ui.spacing_mut().item_spacing.y = 2.0;
-        egui::ScrollArea::vertical()
+        let mut area = egui::ScrollArea::vertical()
             .id_salt(page)
-            .auto_shrink(false)
-            .show_rows(ui, row, count, |ui, range| {
+            .auto_shrink(false);
+        if let Some(uri) = self.jump.clone() {
+            match rows.iter().position(|&at| c.tracks[at].uri == uri) {
+                Some(i) => {
+                    let above = (ui.available_height() - row) / 2.0;
+                    area = area.vertical_scroll_offset((i as f32 * (row + 2.0) - above).max(0.0));
+                    self.jump = None;
+                }
+                None => match &c.next {
+                    Some(url) if !self.loading_more => {
+                        self.loading_more = true;
+                        self.backend.more(page.clone(), url.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.jump = None;
+                        self.say("The playing song isn't in this list.");
+                    }
+                },
+            }
+        }
+        area.show_rows(ui, row, count, |ui, range| {
                 for i in range {
                     match rows.get(i).map(|&at| (at, &c.tracks[at])) {
                         Some((at, t)) => {
