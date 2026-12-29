@@ -58,6 +58,8 @@ pub enum Event {
     /// Lyrics collected for the library search: (track URI, words) and how many remain.
     Indexed(String, String, usize),
     Update(Update),
+    /// The answer to "Check for updates".
+    Checked(Result<Option<Update>, String>),
     Failed(String),
     Quit,
     /// A song was added to the playlist with this ID.
@@ -401,6 +403,18 @@ impl Backend {
                 }
                 tokio::time::sleep(Duration::from_secs(4 * 3600)).await;
             }
+        });
+    }
+
+    /// One check on request, which also reports "nothing new" and failures.
+    pub fn check_now(&self) {
+        let http = self.http.clone();
+        self.spawn(async move {
+            let found = update::check(&http).await.map_err(|e| {
+                log::warn!("update check: {e}");
+                "Couldn't check for updates. Try again in a moment.".to_string()
+            });
+            Some(Event::Checked(found))
         });
     }
 

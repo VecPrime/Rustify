@@ -121,6 +121,7 @@ pub struct App {
     pub update: Option<Update>,
     pub update_later: bool,
     pub installing: bool,
+    checking: bool,
 
     pub drag_volume: Option<u8>,
     pub drag_seek: Option<f32>,
@@ -333,6 +334,7 @@ impl App {
             update: None,
             update_later: false,
             installing: false,
+            checking: false,
             drag_volume: None,
             drag_seek: None,
             before_mute: 70,
@@ -765,6 +767,20 @@ impl App {
             Event::Update(u) => {
                 self.update = Some(u);
                 self.update_later = false;
+            }
+            Event::Checked(found) => {
+                self.checking = false;
+                match found {
+                    Ok(Some(u)) => {
+                        self.update = Some(u);
+                        self.update_later = false;
+                    }
+                    Ok(None) => self.say(format!(
+                        "You're on the latest version ({}).",
+                        crate::config::VERSION
+                    )),
+                    Err(e) => self.say(e),
+                }
             }
             Event::Failed(e) => {
                 self.loading_more = false;

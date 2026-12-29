@@ -665,8 +665,27 @@ impl App {
                 accent,
             );
             ui.horizontal(|ui| {
-                if self.update.is_some() && ui.button("Show the available update").clicked() {
-                    self.update_later = false;
+                match &self.update {
+                    Some(u) => {
+                        let label = format!("Update to {}", u.version);
+                        if ui
+                            .add_enabled(!self.installing, egui::Button::new(label))
+                            .clicked()
+                        {
+                            self.install_update();
+                            self.update_later = false;
+                        }
+                    }
+                    None if self.checking => {
+                        ui.spinner();
+                        ui.label("Checking…");
+                    }
+                    None => {
+                        if ui.button("Check for updates").clicked() {
+                            self.checking = true;
+                            self.backend.check_now();
+                        }
+                    }
                 }
                 if ui.button("Sign out").clicked() {
                     self.sign_out();
