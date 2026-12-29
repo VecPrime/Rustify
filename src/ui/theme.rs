@@ -54,6 +54,37 @@ pub fn base() -> Color32 {
     Color32::from(u32_color(BASE.load(Relaxed)))
 }
 
+/// Keeps a highlight colour visible on the window: a black or very dark album cover
+/// (or choice) is lifted toward white, or darkened on a light window.
+pub fn readable(colour: Color32, base: Color32) -> Color32 {
+    fn luminance(c: Color32) -> f32 {
+        let channel = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+    let ground = luminance(base);
+    let toward = if ground < 0.18 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let mut out = colour;
+    for _ in 0..20 {
+        let l = luminance(out);
+        if (l.max(ground) + 0.05) / (l.min(ground) + 0.05) >= 4.5 {
+            break;
+        }
+        out = lerp(out, toward, 0.1);
+    }
+    out
+}
+
 /// The colour of the glass itself: the window colour, lifted a little and tinted with the accent.
 pub fn panel() -> Color32 {
     let accent = u32_color(ACCENT.load(Relaxed));
@@ -538,4 +569,18 @@ pub fn text_at(ui: &Ui, rect: Rect, at: Align2, text: &str, size: f32, color: Co
 pub fn clock(ms: u32) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+#[cfg(test)]
+mod readable_tests {
+    use super::*;
+
+    #[test]
+    fn dark_highlights_are_lifted() {
+        let base = Color32::from_rgb(10, 12, 20);
+        assert!(readable(Color32::BLACK, base).r() > 100);
+        let fine = Color32::from_rgb(255, 210, 140);
+        assert_eq!(readable(fine, base), fine);
+        assert!(readable(Color32::WHITE, Color32::from_rgb(232, 236, 246)).r() < 140);
+    }
 }

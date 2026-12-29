@@ -920,6 +920,7 @@ impl App {
                 AccentMode::Background => self.backdrop.accent().unwrap_or(own),
                 AccentMode::Album => cover_accent.unwrap_or(own),
             };
+            self.accent_target = theme::readable(self.accent_target, theme::base());
         }
         self.refresh_logo(ctx);
         let playing = self
