@@ -667,6 +667,9 @@ impl App {
                 }
                 let first = !self.signed_in;
                 self.signed_in = true;
+                if self.settings.resume && self.restored.is_none() {
+                    self.backend.last_played();
+                }
                 self.backend.sidebar();
                 self.backend.open(Page::Home, None);
                 if let Some((page, known)) = self.reopen.take() {
@@ -768,6 +771,7 @@ impl App {
                 self.update = Some(u);
                 self.update_later = false;
             }
+            Event::LastPlayed(track) => self.show_last_played(&track),
             Event::Checked(found) => {
                 self.checking = false;
                 match found {
@@ -806,7 +810,14 @@ impl App {
             self.handle(ctx, event);
         }
         if !cfg!(feature = "demo") && self.player_rx.has_changed().unwrap_or(false) {
-            self.now = self.player_rx.borrow_and_update().clone();
+            let next = self.player_rx.borrow_and_update().clone();
+            if next.track.is_none() && self.restored.is_none() && self.settings.resume {
+                if let Some(t) = self.now.track.clone() {
+                    self.restored_at = self.now.position().min(t.duration_ms);
+                    self.restored = Some(t);
+                }
+            }
+            self.now = next;
             if self.now.link == Link::NeedsSignIn && self.signed_in {
                 self.setup_error = Some("Your sign-in expired. Sign in again.".into());
                 self.screen = Screen::Setup;

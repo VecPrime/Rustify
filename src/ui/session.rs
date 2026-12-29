@@ -1,9 +1,10 @@
 //! Back and forward, keyboard shortcuts, the mini player, and picking up where you left off.
 use super::theme::{self, Icon};
 use super::{App, Screen};
+use crate::api::models::{pick, Track};
 use crate::backend::Page;
 use crate::config::data_dir;
-use crate::player::state::{Link, NowPlaying};
+use crate::player::state::{Link, NowPlaying, PlayerState};
 use crate::player::Cmd;
 use eframe::egui::{self, pos2, vec2, Align2, Key, Modifiers, Rect, Sense, Ui, ViewportCommand};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,19 @@ pub struct Saved {
     pub tracks: Vec<String>,
     pub track: Option<NowPlaying>,
     pub position_ms: u32,
+}
+
+/// `live` is whether the player itself has a song. Only that replaces the restored
+/// one: the dock already showing it must not count.
+fn show_restored(now: &mut PlayerState, restored: &mut Option<NowPlaying>, at: u32, live: bool) {
+    if live {
+        *restored = None;
+    } else if let Some(t) = restored {
+        now.track = Some(t.clone());
+        now.position_ms = at;
+        now.playing = false;
+        now.stamp = None;
+    }
 }
 
 pub fn load() -> Option<Saved> {
@@ -73,14 +87,26 @@ impl App {
 
     /// Puts last time's song back in the dock, paused, until something else plays.
     pub(super) fn keep_restored(&mut self) {
-        if self.now.track.is_some() {
-            self.restored = None;
-        } else if let Some(t) = &self.restored {
-            self.now.track = Some(t.clone());
-            self.now.position_ms = self.restored_at;
-            self.now.playing = false;
-            self.now.stamp = None;
+        let live = self.player_rx.borrow().track.is_some();
+        show_restored(&mut self.now, &mut self.restored, self.restored_at, live);
+    }
+
+    /// With nothing saved from last time, shows what the account played most recently.
+    pub(super) fn show_last_played(&mut self, track: &Track) {
+        if self.restored.is_some() || self.now.track.is_some() {
+            return;
         }
+        self.source = (None, vec![track.uri.clone()]);
+        self.restored_at = 0;
+        self.restored = Some(NowPlaying {
+            uri: track.uri.clone(),
+            title: track.name.clone(),
+            artists: track.artist_line(),
+            album: track.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            cover: track.album.as_ref().and_then(|a| pick(&a.images, 200)),
+            duration_ms: track.duration_ms,
+        });
+        self.keep_restored();
     }
 
     /// Handles a playback command while only the restored song is showing.
@@ -291,5 +317,29 @@ impl App {
                 self.leave_mini(&ctx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_song_stays_until_the_player_has_one() {
+        let mut now = PlayerState::default();
+        let mut restored = Some(NowPlaying {
+            uri: "spotify:track:1".into(),
+            ..Default::default()
+        });
+        // every frame, then a fresh empty state from the player, then again
+        show_restored(&mut now, &mut restored, 5000, false);
+        show_restored(&mut now, &mut restored, 5000, false);
+        now = PlayerState::default();
+        show_restored(&mut now, &mut restored, 5000, false);
+        assert!(restored.is_some());
+        assert_eq!(now.track.as_ref().map(|t| t.uri.as_str()), Some("spotify:track:1"));
+        assert_eq!(now.position_ms, 5000);
+        show_restored(&mut now, &mut restored, 5000, true);
+        assert!(restored.is_none());
     }
 }

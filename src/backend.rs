@@ -58,6 +58,7 @@ pub enum Event {
     /// Lyrics collected for the library search: (track URI, words) and how many remain.
     Indexed(String, String, usize),
     Update(Update),
+    LastPlayed(Box<Track>),
     /// The answer to "Check for updates".
     Checked(Result<Option<Update>, String>),
     Failed(String),
@@ -389,6 +390,22 @@ impl Backend {
                 Ok(()) => Event::Saved(uri, saved),
                 Err(e) => Event::Failed(text(e)),
             })
+        });
+    }
+
+    pub fn last_played(&self) {
+        let Some(api) = self.api() else { return };
+        self.spawn(async move {
+            match api.recently_played().await {
+                Ok(tracks) => tracks
+                    .into_iter()
+                    .next()
+                    .map(|t| Event::LastPlayed(Box::new(t))),
+                Err(e) => {
+                    log::warn!("last played: {e}");
+                    None
+                }
+            }
         });
     }
 
