@@ -37,8 +37,8 @@ pub fn progress(age: f32, seconds: f32) -> f32 {
 /// How visible item `index` of the current page is (they arrive one after another).
 pub fn cascade(ui: &Ui, index: usize) -> f32 {
     let since = ui.input(|i| i.time) - f64::from_bits(PAGE_AT.load(Relaxed));
-    let age = since as f32 - index.min(14) as f32 * 0.045 * speed();
-    let t = progress(age, 0.55);
+    let age = since as f32 - index.min(14) as f32 * 0.014 * speed();
+    let t = progress(age, 0.28);
     if t < 1.0 {
         ui.ctx().request_repaint();
     }

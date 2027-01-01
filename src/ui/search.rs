@@ -297,7 +297,7 @@ impl App {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
             let over = ui.rect_contains_pointer(rect);
-            let hover = motion::toggle(ui.ctx(), response.id, over, 0.2);
+            let hover = motion::toggle(ui.ctx(), response.id, over, 0.08);
             let rect = rect.translate(vec2((1.0 - t) * 24.0 + hover * 4.0, 0.0));
             ui.scope(|ui| {
                 ui.multiply_opacity(t);

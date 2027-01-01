@@ -483,10 +483,15 @@ impl ConnectState {
             .await
     }
 
-    /// Notifies the remote server about a new volume
-    pub async fn notify_volume_changed(&mut self, session: &Session) -> SpClientResult {
-        self.send_with_reason(session, PutStateReason::VOLUME_CHANGED)
-            .await
+    /// Glasswave patch: copies of the requests, for sending in the background.
+    pub fn state_request(&self) -> PutStateRequest {
+        self.request.clone()
+    }
+
+    pub fn volume_request(&self) -> PutStateRequest {
+        let mut request = self.request.clone();
+        request.put_state_reason = EnumOrUnknown::new(PutStateReason::VOLUME_CHANGED);
+        request
     }
 
     /// Sends the connect state for the connect session to the remote server

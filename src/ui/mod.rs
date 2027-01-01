@@ -480,7 +480,7 @@ impl App {
             chosen
         };
         theme::set_palette(self.light, base, s.glass.clamp(20, 100));
-        theme::apply(ctx, self.accent, 0.22 * motion::speed());
+        theme::apply(ctx, self.accent, 0.08 * motion::speed());
     }
 
     /// Redraws the sidebar, window and tray logos when the theme colour changes.

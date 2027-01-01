@@ -8,8 +8,8 @@ pub fn switch(ui: &mut Ui, on: &mut bool, accent: Color32) -> egui::Response {
         *on = !*on;
         response.mark_changed();
     }
-    let t = motion::toggle(ui.ctx(), response.id, *on, 0.28);
-    let hover = motion::toggle(ui.ctx(), response.id.with("h"), response.hovered(), 0.2);
+    let t = motion::toggle(ui.ctx(), response.id, *on, 0.16);
+    let hover = motion::toggle(ui.ctx(), response.id.with("h"), response.hovered(), 0.08);
     let track = theme::lerp(theme::white(40), accent, t);
     ui.painter().rect_filled(rect, 12.0, track);
     let x = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
@@ -114,8 +114,8 @@ pub fn segmented<T: PartialEq + Copy>(
 /// A colour dot that grows a ring when chosen.
 pub fn swatch(ui: &mut Ui, color: Color32, chosen: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-    let hover = motion::toggle(ui.ctx(), response.id, response.hovered(), 0.2);
-    let ring = motion::toggle(ui.ctx(), response.id.with("on"), chosen, 0.3);
+    let hover = motion::toggle(ui.ctx(), response.id, response.hovered(), 0.08);
+    let ring = motion::toggle(ui.ctx(), response.id.with("on"), chosen, 0.16);
     ui.painter()
         .circle_filled(rect.center(), 10.0 + hover * 2.0, color);
     ui.painter().circle_stroke(

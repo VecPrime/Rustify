@@ -31,6 +31,12 @@ pub trait Sink {
         Ok(())
     }
     fn write(&mut self, packet: AudioPacket, converter: &mut Converter) -> SinkResult<()>;
+    // Glasswave patch: volume applied at the device, and a drain that is only
+    // used when playback really ends.
+    /// Change the volume of everything not yet heard, queued audio included.
+    fn gain(&mut self, _factor: f32) {}
+    /// Wait for queued audio to be heard.
+    fn drain(&mut self) {}
     // Glasswave patch: tell the sink why one track is giving way to another.
     /// The current track played to its end.
     fn boundary(&mut self) {}

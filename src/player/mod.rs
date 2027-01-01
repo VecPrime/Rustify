@@ -35,6 +35,8 @@ pub enum Cmd {
         start: String,
         position_ms: u32,
     },
+    /// Show the chosen song at once, before its audio has arrived.
+    Preview(Box<NowPlaying>),
     Toggle,
     Next,
     Prev,
@@ -486,6 +488,11 @@ fn apply(
             start,
             position_ms,
         } => load(spirc, state, context, tracks, Some(start), position_ms)?,
+        Cmd::Preview(track) => state.send_modify(|s| {
+            s.track = Some(*track);
+            s.anchor(0, false);
+            s.loading = true;
+        }),
         Cmd::Toggle => {
             if state.borrow().track.is_none() {
                 // nothing loaded yet: pick up wherever the account last was

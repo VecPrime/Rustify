@@ -17,7 +17,9 @@ use crate::{
         player::{Player, PlayerEvent, PlayerEventChannel},
     },
     protocol::{
-        connect::{Cluster, ClusterUpdate, LogoutCommand, SetVolumeCommand},
+        connect::{
+            Cluster, ClusterUpdate, LogoutCommand, PutStateRequest, SetVolumeCommand,
+        },
         context::Context,
         explicit_content_pubsub::UserAttributesUpdate,
         playlist4_external::PlaylistModificationInfo,
@@ -115,6 +117,38 @@ struct SpircTask {
     spirc_id: usize,
 
     queue_snapshot: watch::Sender<QueueSnapshot>,
+
+    /// Glasswave patch: state updates are sent off the command loop.
+    publisher: Option<mpsc::UnboundedSender<PutStateRequest>>,
+    publishing: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// Glasswave patch: sends state updates in order, skipping ones already out of
+/// date, so a slow network never holds up the next button press.
+fn publisher(
+    session: Session,
+) -> (
+    mpsc::UnboundedSender<PutStateRequest>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<PutStateRequest>();
+    let task = tokio::spawn(async move {
+        async fn put(session: &Session, request: &PutStateRequest) {
+            if let Err(why) = session.spclient().put_connect_state_request(request).await {
+                error!("state update: {why}");
+            }
+        }
+        while let Some(mut request) = rx.recv().await {
+            while let Ok(next) = rx.try_recv() {
+                if next.put_state_reason != request.put_state_reason {
+                    put(&session, &request).await;
+                }
+                request = next;
+            }
+            put(&session, &request).await;
+        }
+    });
+    (tx, task)
 }
 
 static SPIRC_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -259,7 +293,11 @@ impl Spirc {
 
         let (queue_tx, queue_rx) = watch::channel(QueueSnapshot::default());
 
+        let (publisher, publishing) = publisher(session.clone());
+
         let mut task = SpircTask {
+            publisher: Some(publisher),
+            publishing: Some(publishing),
             queue_snapshot: queue_tx,
             player,
             mixer,
@@ -579,25 +617,19 @@ impl SpircTask {
                 },
                 _ = async { sleep(UPDATE_STATE_DELAY).await }, if self.update_state => {
                     self.update_state = false;
-
-                    if let Err(why) = self.notify().await {
-                        error!("state update: {why}")
-                    }
+                    self.publish();
                 },
                 _ = async { sleep(VOLUME_UPDATE_DELAY).await }, if self.update_volume => {
                     self.update_volume = false;
 
                     info!("delayed volume update for all devices: volume is now {}", self.connect_state.device_info().volume);
-                    if let Err(why) = self.connect_state.notify_volume_changed(&self.session).await {
-                        error!("error updating connect state for volume update: {why}")
-                    }
+                    let request = self.connect_state.volume_request();
+                    self.send_later(request);
 
                     // for some reason the web-player does need two separate updates, so that the
                     // position of the current track is retained, other clients also send a state
                     // update before they send the volume update
-                    if let Err(why) = self.notify().await {
-                        error!("error updating connect state for volume update: {why}")
-                    }
+                    self.publish();
                 },
                 // context resolver handling, the idea/reason behind it the following:
                 //
@@ -620,9 +652,7 @@ impl SpircTask {
                 }, if allow_context_resolving && self.context_resolver.has_next() => {
                     let update_state = self.handle_next_context(next_context);
                     if update_state {
-                        if let Err(why) = self.notify().await {
-                            error!("update after context resolving failed: {why}")
-                        }
+                        self.publish();
                     }
                 },
                 else => break
@@ -634,6 +664,12 @@ impl SpircTask {
             if let Err(why) = self.handle_disconnect().await {
                 error!("error during disconnecting: {why}")
             }
+        }
+
+        // let queued updates go out first, so none lands after the deletion
+        self.publisher = None;
+        if let Some(publishing) = self.publishing.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(1), publishing).await;
         }
 
         // this should clear the active session id, leaving an empty state
@@ -742,7 +778,11 @@ impl SpircTask {
             SpircCommand::Repeat(repeat) => self.handle_repeat_context(repeat)?,
             SpircCommand::RepeatTrack(repeat) => self.handle_repeat_track(repeat),
             SpircCommand::SetPosition(position) => self.handle_seek(position),
-            SpircCommand::SetVolume(volume) => self.set_volume(volume),
+            SpircCommand::SetVolume(volume) => {
+                // the delayed volume update tells other devices
+                self.set_volume(volume);
+                return Ok(());
+            }
             SpircCommand::Load(command) => self.handle_load(command, None, None).await?,
             SpircCommand::AddToQueue(uri) => {
                 let track = ProvidedTrack {
@@ -761,7 +801,8 @@ impl SpircTask {
             SpircCommand::SetUpcoming { shown, order } => self.handle_set_upcoming(shown, order),
         };
 
-        self.notify().await
+        self.publish();
+        Ok(())
     }
 
     fn handle_set_upcoming(&mut self, shown: Vec<String>, order: Vec<usize>) {
@@ -836,6 +877,12 @@ impl SpircTask {
         // mess with it.
         if !is_current_track {
             return Ok(());
+        }
+
+        // Glasswave patch: fetch the next track as soon as this one is playing,
+        // so skipping to it is immediate (the player ignores a repeat request).
+        if matches!(event, PlayerEvent::Playing { .. }) {
+            self.handle_preload_next_track();
         }
 
         match event {
@@ -1915,7 +1962,20 @@ impl SpircTask {
         Ok(())
     }
 
-    async fn notify(&mut self) -> Result<(), Error> {
+    fn send_later(&self, request: PutStateRequest) {
+        if let Some(publisher) = &self.publisher {
+            let _ = publisher.send(request);
+        }
+    }
+
+    /// `notify` without waiting for Spotify to answer.
+    fn publish(&mut self) {
+        self.prepare_state();
+        let request = self.connect_state.state_request();
+        self.send_later(request);
+    }
+
+    fn prepare_state(&mut self) {
         self.publish_queue();
         self.connect_state.set_status(&self.play_status);
 
@@ -1925,7 +1985,10 @@ impl SpircTask {
         }
 
         self.connect_state.set_now(self.now_ms() as u64);
+    }
 
+    async fn notify(&mut self) -> Result<(), Error> {
+        self.prepare_state();
         self.connect_state
             .send_state(&self.session)
             .await

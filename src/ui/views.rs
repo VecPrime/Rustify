@@ -241,6 +241,10 @@ impl App {
         if self.settings.now_playing_on_play {
             self.drawer = Some(super::Drawer::NowPlaying);
         }
+        if let Some(track) = tracks.get(index).filter(|t| !t.is_local) {
+            let shown = super::session::now_playing(track, 300);
+            self.send(Cmd::Preview(Box::new(shown)));
+        }
         self.send(Cmd::Load {
             context,
             tracks: list,
@@ -256,7 +260,7 @@ impl App {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         let over = ui.rect_contains_pointer(rect);
-        let hover = motion::toggle(ui.ctx(), response.id, over, 0.2);
+        let hover = motion::toggle(ui.ctx(), response.id, over, 0.08);
         let rect = rect.translate(vec2((1.0 - appear) * 26.0, 0.0));
         let opacity = ui.opacity();
         ui.multiply_opacity(appear);

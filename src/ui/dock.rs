@@ -104,12 +104,12 @@ impl App {
             (Icon::Play, "Play")
         };
         let (play, response) = row.allocate_exact_size(vec2(44.0, 44.0), egui::Sense::click());
-        let hover = motion::toggle(row.ctx(), response.id, response.hovered(), 0.22);
+        let hover = motion::toggle(row.ctx(), response.id, response.hovered(), 0.1);
         let press = motion::toggle(
             row.ctx(),
             response.id.with("press"),
             response.is_pointer_button_down_on(),
-            0.12,
+            0.06,
         );
         row.painter().circle_filled(
             play.center(),

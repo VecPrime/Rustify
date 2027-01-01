@@ -498,7 +498,7 @@ pub fn icon_button(
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let hover = ui
         .ctx()
-        .animate_bool_with_time(response.id, response.hovered(), 0.15);
+        .animate_bool_with_time(response.id, response.hovered(), 0.08);
     let press = ui.ctx().animate_bool_with_time(
         response.id.with("press"),
         response.is_pointer_button_down_on(),
@@ -525,7 +525,7 @@ pub fn slider(ui: &mut Ui, id: Id, width: f32, value: f32, accent: Color32) -> (
     let (rect, response) = ui.allocate_exact_size(vec2(width, 18.0), Sense::click_and_drag());
     let hover = ui
         .ctx()
-        .animate_bool_with_time(id, response.hovered() || response.dragged(), 0.15);
+        .animate_bool_with_time(id, response.hovered() || response.dragged(), 0.08);
     let at = response
         .interact_pointer_pos()
         .map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));

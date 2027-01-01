@@ -64,19 +64,15 @@ struct Output {
 }
 
 impl Output {
-    fn send(&mut self, mut samples: Vec<f64>, converter: &mut Converter) -> SinkResult<()> {
+    fn send(&mut self, samples: Vec<f64>, converter: &mut Converter) -> SinkResult<()> {
         STATS
             .delay_ms
             .store((self.fader.held() / 2 * 1000 / dsp::RATE) as u64, Relaxed);
+        // Volume is set on the device queue, so the slider acts on audio
+        // that is already waiting to be heard.
+        self.inner.gain(self.volume.attenuation_factor() as f32);
         if samples.is_empty() {
             return Ok(());
-        }
-        // Volume goes last so the slider stays instant even with a long crossfade buffer.
-        let gain = self.volume.attenuation_factor();
-        if gain < 1.0 {
-            for s in &mut samples {
-                *s *= gain;
-            }
         }
         self.inner.write(AudioPacket::Samples(samples), converter)
     }
@@ -126,12 +122,15 @@ impl Sink for Output {
 
     fn clear(&mut self) {
         self.fader.clear();
+        self.inner.clear();
         STATS.delay_ms.store(0, Relaxed);
     }
 
     fn finish(&mut self, converter: &mut Converter) -> SinkResult<()> {
         let tail = self.fader.drain();
-        self.send(tail, converter)
+        self.send(tail, converter)?;
+        self.inner.drain();
+        Ok(())
     }
 }
 
@@ -157,5 +156,67 @@ pub struct Unity;
 impl VolumeGetter for Unity {
     fn attenuation_factor(&self) -> f64 {
         1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Seen {
+        gain: f32,
+        cleared: u32,
+        peak: f64,
+    }
+
+    struct Device(Arc<Mutex<Seen>>);
+
+    impl Sink for Device {
+        fn write(&mut self, packet: AudioPacket, _: &mut Converter) -> SinkResult<()> {
+            let loudest = packet
+                .samples()
+                .unwrap()
+                .iter()
+                .fold(0.0, |a: f64, s| a.max(*s));
+            self.0.lock().unwrap().peak = loudest;
+            Ok(())
+        }
+        fn gain(&mut self, factor: f32) {
+            self.0.lock().unwrap().gain = factor;
+        }
+        fn clear(&mut self) {
+            self.0.lock().unwrap().cleared += 1;
+        }
+    }
+
+    struct Half;
+
+    impl VolumeGetter for Half {
+        fn attenuation_factor(&self) -> f64 {
+            0.5
+        }
+    }
+
+    // A volume change or a skip must reach audio that is already queued.
+    #[test]
+    fn volume_and_skips_reach_the_device() {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let mut out = Output {
+            inner: Box::new(Device(seen.clone())),
+            volume: Box::new(Half),
+            eq: Equalizer::default(),
+            fader: Crossfader::default(),
+            last_done: None,
+        };
+        let mut converter = Converter::new(None);
+        out.write(AudioPacket::Samples(vec![0.8; 64]), &mut converter)
+            .unwrap();
+        out.clear();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.gain, 0.5);
+        assert_eq!(seen.peak, 0.8, "samples are queued at full volume");
+        assert_eq!(seen.cleared, 1);
     }
 }

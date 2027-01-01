@@ -74,6 +74,7 @@ impl From<cpal::SupportedStreamConfigsError> for RodioError {
 pub struct RodioSink {
     rodio_sink: rodio::Sink,
     _stream: rodio::OutputStream,
+    queued: std::collections::VecDeque<usize>,
 }
 
 fn list_formats(device: &cpal::Device) {
@@ -225,17 +226,38 @@ pub fn open(host: cpal::Host, device: Option<String>, format: AudioFormat) -> Ro
     RodioSink {
         rodio_sink: sink,
         _stream: stream,
+        queued: Default::default(),
     }
 }
 
+const QUEUE_SAMPLES: usize = SAMPLE_RATE as usize * NUM_CHANNELS as usize * 3 / 10;
+
 impl Sink for RodioSink {
+    fn gain(&mut self, factor: f32) {
+        self.rodio_sink.set_volume(factor);
+    }
+
+    fn drain(&mut self) {
+        if !self.rodio_sink.is_paused() {
+            self.rodio_sink.sleep_until_end();
+        }
+    }
+
+    fn clear(&mut self) {
+        // A fresh queue: dropping the old one silences it without waiting.
+        let volume = self.rodio_sink.volume();
+        self.rodio_sink = rodio::Sink::connect_new(self._stream.mixer());
+        self.rodio_sink.set_volume(volume);
+        self.queued.clear();
+    }
+
     fn start(&mut self) -> SinkResult<()> {
         self.rodio_sink.play();
         Ok(())
     }
 
     fn stop(&mut self) -> SinkResult<()> {
-        self.rodio_sink.sleep_until_end();
+        // Glasswave patch: pause at once and keep what's queued for resume.
         self.rodio_sink.pause();
         Ok(())
     }
@@ -251,13 +273,18 @@ impl Sink for RodioSink {
             samples_f32,
         );
         self.rodio_sink.append(source);
+        self.queued.push_back(samples_f32.len());
 
-        // Chunk sizes seem to be about 256 to 3000 ish items long.
-        // Assuming they're on average 1628 then a half second buffer is:
-        // 44100 elements --> about 27 chunks
-        while self.rodio_sink.len() > 26 {
-            // sleep and wait for rodio to drain a bit
-            thread::sleep(Duration::from_millis(10));
+        // Glasswave patch: hold about 300 ms, measured by length rather than
+        // by chunk count (which came to a second or more).
+        loop {
+            while self.queued.len() > self.rodio_sink.len() {
+                self.queued.pop_front();
+            }
+            if self.queued.len() <= 2 || self.queued.iter().sum::<usize>() <= QUEUE_SAMPLES {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
         Ok(())
     }

@@ -102,14 +102,7 @@ impl App {
         }
         self.source = (None, vec![track.uri.clone()]);
         self.restored_at = 0;
-        self.restored = Some(NowPlaying {
-            uri: track.uri.clone(),
-            title: track.name.clone(),
-            artists: track.artist_line(),
-            album: track.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
-            cover: track.album.as_ref().and_then(|a| pick(&a.images, 200)),
-            duration_ms: track.duration_ms,
-        });
+        self.restored = Some(now_playing(track, 200));
         self.keep_restored();
     }
 
@@ -321,6 +314,22 @@ impl App {
                 self.leave_mini(&ctx);
             }
         });
+    }
+}
+
+/// What the dock needs to know about a song, with artwork about `art` wide.
+pub(super) fn now_playing(track: &Track, art: u32) -> NowPlaying {
+    NowPlaying {
+        uri: track.uri.clone(),
+        title: track.name.clone(),
+        artists: track.artist_line(),
+        album: track
+            .album
+            .as_ref()
+            .map(|a| a.name.clone())
+            .unwrap_or_default(),
+        cover: track.album.as_ref().and_then(|a| pick(&a.images, art)),
+        duration_ms: track.duration_ms,
     }
 }
 
